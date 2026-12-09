@@ -31,6 +31,9 @@
   </keywords>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.3.1" date="2026-12-09">
+      <description><p>Fix the receiver PIN with real iPads and iPhones (AirPlay code pairing).</p></description>
+    </release>
     <release version="0.3.0" date="2026-12-09">
       <description><p>Receiver PIN; experimental screen mirroring and paired audio to Apple TVs.</p></description>
     </release>

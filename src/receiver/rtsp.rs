@@ -118,6 +118,8 @@ struct Session {
     kill_rx: Option<oneshot::Receiver<()>>,
     /// Passed the receiver PIN check.
     authenticated: bool,
+    /// In-progress "AirPlay code" pairing.
+    pin_srp: Option<super::pin_pairing::PinPairing>,
 }
 
 impl Session {
@@ -164,8 +166,22 @@ impl Session {
                 }
                 Response::ok().body("application/octet-stream", self.shared.identity.public().to_vec())
             }
+            ("POST", "pair-pin-start") => Response::ok(),
+            ("POST", "pair-setup-pin") => self.pair_setup_pin(req)?,
             ("POST", "pair-verify") => match req.body.first() {
                 Some(1) => {
+                    // With a PIN set, only devices that entered it get in;
+                    // others are sent to the code prompt (pair-setup-pin).
+                    if let Some(pin) = &self.shared.settings.pin {
+                        let _ = pin;
+                        let client_pk = req.body.get(36..68).unwrap_or(&[]);
+                        let known = self.shared.pin_clients.lock().unwrap().as_ref().is_some_and(|r| r.contains(client_pk));
+                        if !known && !self.authenticated {
+                            log::info!("device at {} needs the receiver PIN", self.peer.ip().to_canonical());
+                            return Ok(Response::status(470, "Connection Authorization Required"));
+                        }
+                        self.authenticated = true;
+                    }
                     let out = self.pair.step1(&self.shared.identity, &req.body)?;
                     Response::ok().body("application/octet-stream", out)
                 }
@@ -224,6 +240,56 @@ impl Session {
                 Response::ok()
             }
         })
+    }
+
+    /// "AirPlay code" pairing with the PIN from settings.
+    fn pair_setup_pin(&mut self, req: &Request) -> Result<Response> {
+        use super::pin_pairing::PinPairing;
+        let Some(pin) = self.shared.settings.pin.clone() else {
+            return Ok(Response::status(404, "Not Found"));
+        };
+        let root = Value::from_reader(std::io::Cursor::new(&req.body)).context("pair-setup-pin plist")?;
+        let d = root.as_dictionary().context("pair-setup-pin: not a dict")?;
+        let fail = |what: &str| {
+            log::warn!("receiver PIN pairing failed ({what}) for {}", self.peer.ip().to_canonical());
+            Ok(Response::status(470, "Connection Authorization Required"))
+        };
+        let mut out = Dictionary::new();
+        if let (Some(_method), Some(user)) = (d.get("method").and_then(Value::as_string), d.get("user").and_then(Value::as_string)) {
+            let (srp, salt, b) = PinPairing::start(user, &pin)?;
+            self.pin_srp = Some(srp);
+            out.insert("pk".into(), Value::Data(b));
+            out.insert("salt".into(), Value::Data(salt));
+        } else if let (Some(a), Some(m)) = (d.get("pk").and_then(Value::as_data), d.get("proof").and_then(Value::as_data)) {
+            let Some(srp) = self.pin_srp.as_mut() else { return fail("out of order") };
+            match srp.verify(a, m) {
+                Ok(m2) => {
+                    out.insert("proof".into(), Value::Data(m2));
+                }
+                Err(_) => {
+                    self.pin_srp = None;
+                    return fail("wrong code");
+                }
+            }
+        } else if let (Some(epk), Some(tag)) = (d.get("epk").and_then(Value::as_data), d.get("authTag").and_then(Value::as_data)) {
+            let Some(srp) = self.pin_srp.take() else { return fail("out of order") };
+            let ours = self.shared.identity.public();
+            match srp.confirm(epk, tag, &ours) {
+                Ok((client, sepk, stag)) => {
+                    if let Some(r) = self.shared.pin_clients.lock().unwrap().as_mut() {
+                        r.add(&client);
+                    }
+                    self.authenticated = true;
+                    log::info!("device at {} entered the receiver PIN", self.peer.ip().to_canonical());
+                    out.insert("epk".into(), Value::Data(sepk));
+                    out.insert("authTag".into(), Value::Data(stag.to_vec()));
+                }
+                Err(_) => return fail("key exchange"),
+            }
+        } else {
+            return fail("unexpected request");
+        }
+        Ok(Response::ok().plist(Value::Dictionary(out)))
     }
 
     fn info(&self, req: &Request) -> Result<Response> {
@@ -527,6 +593,7 @@ pub async fn serve(shared: Arc<Shared>, sock: TcpStream, peer: SocketAddr, id: u
         streaming: false,
         kill_rx: None,
         authenticated: false,
+        pin_srp: None,
     };
     loop {
         let kill = async {

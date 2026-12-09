@@ -13,6 +13,7 @@ pub mod mdns;
 pub mod mirror;
 pub mod ntp;
 pub mod pairing;
+pub mod pin_pairing;
 pub mod rtsp;
 
 use crate::config::{Config, data_dir};
@@ -102,6 +103,8 @@ pub struct Shared {
     pub active: Mutex<Option<(u64, oneshot::Sender<()>)>>,
     /// Current digest-auth nonce (receiver PIN).
     pub nonce: Mutex<Option<String>>,
+    /// Devices that entered the current PIN.
+    pub pin_clients: Mutex<Option<pin_pairing::Registry>>,
     /// Flipped to true when the receiver is stopped; every connection exits.
     pub shutdown: tokio::sync::watch::Sender<bool>,
 }
@@ -196,6 +199,7 @@ impl Receiver {
             ui,
             active: Mutex::new(None),
             nonce: Mutex::new(None),
+            pin_clients: Mutex::new(settings.pin.as_deref().map(pin_pairing::Registry::load)),
             shutdown: tokio::sync::watch::channel(false).0,
         });
 

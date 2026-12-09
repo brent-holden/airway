@@ -106,7 +106,16 @@ fn main() -> Result<()> {
     let server_pk = info.get("pk").and_then(Value::as_data).context("pk")?.to_vec();
 
     println!("pairing");
-    let ed = PKey::generate_ed25519()?;
+    // A stable identity (like a real iPad) so the receiver can remember it.
+    let id_path = std::env::temp_dir().join("airway-fake-ipad-identity.pem");
+    let ed = match std::fs::read(&id_path).ok().and_then(|p| PKey::private_key_from_pem(&p).ok()) {
+        Some(k) if std::env::var("FAKE_IPAD_NEW_ID").is_err() => k,
+        _ => {
+            let k = PKey::generate_ed25519()?;
+            std::fs::write(&id_path, k.private_key_to_pem_pkcs8()?)?;
+            k
+        }
+    };
     let (s, spk) = c.req("POST", "/pair-setup", Some("application/octet-stream"), &ed.raw_public_key()?)?;
     assert_eq!(s, 200);
     assert_eq!(spk, server_pk, "pair-setup key matches /info pk");
@@ -114,7 +123,49 @@ fn main() -> Result<()> {
     let mut body = vec![1, 0, 0, 0];
     body.extend(x.raw_public_key()?);
     body.extend(ed.raw_public_key()?);
-    let (_, r) = c.req("POST", "/pair-verify", Some("application/octet-stream"), &body)?;
+    let (mut st, mut r) = c.req("POST", "/pair-verify", Some("application/octet-stream"), &body)?;
+    if st == 470 {
+        // The receiver wants its "AirPlay code": do PIN pairing like iOS.
+        let Some(pin) = &pin else { bail!("the receiver requires a PIN (pass it as the 3rd argument)") };
+        println!("  receiver asks for its code; pairing with PIN");
+        use airway::receiver::pin_pairing::client::Client;
+        c.req("POST", "/pair-pin-start", None, &[])?;
+        let user = "AA:BB:CC:DD:EE:FF";
+        let mut d = Dictionary::new();
+        d.insert("method".into(), Value::String("pin".into()));
+        d.insert("user".into(), Value::String(user.into()));
+        let (_, resp) = c.req("POST", "/pair-setup-pin", Some("application/x-apple-binary-plist"), &bplist(d))?;
+        let resp = Value::from_reader(std::io::Cursor::new(resp))?;
+        let rd = resp.as_dictionary().context("pin step 1")?;
+        let (salt, bpk) = (rd["salt"].as_data().unwrap().to_vec(), rd["pk"].as_data().unwrap().to_vec());
+        let mut cl = Client::new();
+        let m = cl.prove(user, pin, &salt, &bpk);
+        let mut d = Dictionary::new();
+        d.insert("pk".into(), Value::Data(cl.big_a.clone()));
+        d.insert("proof".into(), Value::Data(m));
+        let (s2, resp) = c.req("POST", "/pair-setup-pin", Some("application/x-apple-binary-plist"), &bplist(d))?;
+        if s2 != 200 {
+            bail!("the receiver rejected the PIN");
+        }
+        let resp = Value::from_reader(std::io::Cursor::new(resp))?;
+        if !cl.server_proof_ok(resp.as_dictionary().unwrap()["proof"].as_data().unwrap()) {
+            bail!("receiver's proof didn't verify");
+        }
+        let my_pk: [u8; 32] = ed.raw_public_key()?.try_into().unwrap();
+        let (epk, tag) = cl.seal_pk(&my_pk);
+        let mut d = Dictionary::new();
+        d.insert("epk".into(), Value::Data(epk));
+        d.insert("authTag".into(), Value::Data(tag.to_vec()));
+        let (s3, resp) = c.req("POST", "/pair-setup-pin", Some("application/x-apple-binary-plist"), &bplist(d))?;
+        assert_eq!(s3, 200);
+        let resp = Value::from_reader(std::io::Cursor::new(resp))?;
+        let rd = resp.as_dictionary().unwrap();
+        let spk = cl.open_server_pk(rd["epk"].as_data().unwrap(), rd["authTag"].as_data().unwrap())?;
+        assert_eq!(spk, server_pk, "receiver's key from PIN pairing matches /info pk");
+        println!("  PIN pairing complete");
+        (st, r) = c.req("POST", "/pair-verify", Some("application/octet-stream"), &body)?;
+    }
+    assert_eq!(st, 200, "pair-verify");
     let sx = PKey::public_key_from_raw_bytes(&r[..32], Id::X25519)?;
     let mut d = Deriver::new(&x)?;
     d.set_peer(&sx)?;
