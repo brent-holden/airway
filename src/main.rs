@@ -36,7 +36,7 @@ fn autostart_path_for(app_id: &str) -> PathBuf {
 
 /// Keeps "start at login" working: moves the entry over from the old app ID,
 /// and points it at this copy when the program it launches no longer exists
-/// (e.g. a removed ~/.local build after installing the RPM).
+/// (e.g. a removed ~/.local build or an uninstalled Flatpak).
 fn migrate_autostart() {
     let old = autostart_path_for(OLD_APP_ID);
     let had_old = old.exists();
@@ -53,25 +53,46 @@ fn migrate_autostart() {
     }
 }
 
-/// True if a start-at-login entry launches a program that no longer exists.
+/// True if a start-at-login entry launches a program that no longer exists:
+/// an absolute path that's gone, or a Flatpak that isn't installed. Never
+/// true inside the Flatpak sandbox, which can't see the host's files.
 fn autostart_is_stale(entry: &str) -> bool {
-    entry
-        .lines()
-        .find_map(|l| l.strip_prefix("Exec="))
-        .and_then(|e| e.split_whitespace().next())
-        .is_some_and(|prog| prog.starts_with('/') && !std::path::Path::new(prog).exists())
+    !airway::net::in_flatpak() && entry_launches_missing(entry, &|p| p.exists(), &flatpak_installed)
+}
+
+fn entry_launches_missing(entry: &str, exists: &dyn Fn(&std::path::Path) -> bool, flatpak: &dyn Fn(&str) -> bool) -> bool {
+    let Some(exec) = entry.lines().find_map(|l| l.strip_prefix("Exec=")) else { return false };
+    let words: Vec<&str> = exec.split_whitespace().collect();
+    match words.as_slice() {
+        ["flatpak", "run", rest @ ..] => rest.iter().find(|w| !w.starts_with('-')).is_some_and(|id| !flatpak(id)),
+        [prog, ..] if prog.starts_with('/') => !exists(std::path::Path::new(prog)),
+        _ => false,
+    }
+}
+
+/// Whether a Flatpak app is installed (per-user or system-wide).
+fn flatpak_installed(id: &str) -> bool {
+    let user = dirs::data_dir().unwrap_or_default().join("flatpak/app").join(id);
+    let system = std::path::Path::new("/var/lib/flatpak/app").join(id);
+    user.exists() || system.exists()
 }
 
 #[cfg(test)]
 mod autostart_tests {
-    use super::autostart_is_stale;
+    use super::entry_launches_missing as missing;
+    use std::path::Path;
 
     #[test]
     fn stale_only_when_program_missing() {
-        assert!(autostart_is_stale("[Desktop Entry]\nExec=/nonexistent/airway\n"));
-        assert!(!autostart_is_stale("[Desktop Entry]\nExec=/bin/sh\n"));
-        assert!(!autostart_is_stale("[Desktop Entry]\nExec=flatpak run io.github.brent_holden.Airway\n"));
-        assert!(!autostart_is_stale("[Desktop Entry]\nName=Airway\n"));
+        let exists = |p: &Path| p == Path::new("/usr/bin/airway");
+        let installed = |id: &str| id == "io.github.brent_holden.Airway";
+        assert!(missing("[Desktop Entry]\nExec=/home/u/.local/bin/airway\n", &exists, &installed));
+        assert!(!missing("[Desktop Entry]\nExec=/usr/bin/airway\n", &exists, &installed));
+        assert!(!missing("[Desktop Entry]\nExec=flatpak run io.github.brent_holden.Airway\n", &exists, &installed));
+        assert!(missing("[Desktop Entry]\nExec=flatpak run io.github.airway.Airway\n", &exists, &installed));
+        assert!(missing("[Desktop Entry]\nExec=flatpak run --branch=master io.github.airway.Airway\n", &exists, &installed));
+        assert!(!missing("[Desktop Entry]\nExec=airway\n", &exists, &installed));
+        assert!(!missing("[Desktop Entry]\nName=Airway\n", &exists, &installed));
     }
 }
 
