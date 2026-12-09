@@ -1,7 +1,7 @@
 %global app_id io.github.brent_holden.Airway
 
 Name:           airway
-Version:        0.6.1
+Version:        0.7.0
 Release:        1%{?dist}
 Summary:        AirPlay and Chromecast for your Linux desktop
 
@@ -75,7 +75,8 @@ Airway is a tray app for Linux desktops that:
 - sends desktop audio to AirPlay speakers, Apple TVs and HomePods,
 - sends desktop audio to Chromecast and Google/Nest speakers and groups,
 - plays to several speakers at once, mixing AirPlay and Chromecast,
-- mirrors your screen or a single window to an Apple TV, with sound,
+- mirrors your screen or a single window to an Apple TV or another
+  computer running Airway, with sound,
 - acts as an AirPlay screen-mirroring receiver for iPad and iPhone.
 
 Screen mirroring needs codecs from RPM Fusion: without them, mirroring from
@@ -139,6 +140,13 @@ fi
 %{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %changelog
+* Wed Dec 09 2026 Brent Holden - 0.7.0-1
+- Mirror your screen to another computer running Airway (or an old Apple
+  TV 2/3): POST /play with the stream URL; the receiver plays it with
+  playbin; a receiver PIN is asked for once
+- Fall back to IPv4 when a device's IPv6 address doesn't answer
+- Other Airway computers no longer show as Apple TVs to pair
+
 * Wed Dec 09 2026 Brent Holden - 0.6.1-1
 - Look for AirPlay devices again every 30 seconds, and right after the
   firewall is opened (PipeWire's discovery backs off for up to an hour)

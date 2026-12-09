@@ -120,6 +120,8 @@ struct Session {
     authenticated: bool,
     /// In-progress "AirPlay code" pairing.
     pin_srp: Option<super::pin_pairing::PinPairing>,
+    /// Playing a stream URL from `POST /play` (another Airway mirroring).
+    url_play: bool,
 }
 
 impl Session {
@@ -134,8 +136,14 @@ impl Session {
             t.abort();
         }
     }
+    fn stop_url(&mut self) {
+        if std::mem::take(&mut self.url_play) {
+            let _ = self.shared.ui.try_send(super::UiRequest::CloseVideo);
+        }
+    }
     fn stop_all(&mut self) {
         self.stop_mirror();
+        self.stop_url();
         self.stop_audio();
         if let Some(t) = self.ntp.take() {
             t.abort();
@@ -235,11 +243,75 @@ impl Session {
                 Response::ok()
             }
             ("TEARDOWN", _) => self.teardown(req),
+            // The original AirPlay video requests: another Airway sends its
+            // screen as a stream URL to play.
+            ("POST", "play") => self.play(req).await?,
+            ("POST", "stop") => {
+                self.stop_url();
+                Response::ok()
+            }
+            ("GET", "playback-info") => {
+                let mut d = Dictionary::new();
+                d.insert("duration".into(), Value::Real(0.0));
+                d.insert("position".into(), Value::Real(0.0));
+                d.insert("rate".into(), Value::Real(if self.url_play { 1.0 } else { 0.0 }));
+                d.insert("readyToPlay".into(), Value::Boolean(self.url_play));
+                d.insert("playbackLikelyToKeepUp".into(), Value::Boolean(self.url_play));
+                Response::ok().plist(Value::Dictionary(d))
+            }
             (m, p) => {
                 log::debug!("unhandled request {m} {p}");
                 Response::ok()
             }
         })
+    }
+
+    /// `POST /play`: play the stream URL in the mirror window. With a
+    /// receiver PIN set, the sender must answer a Digest challenge with it.
+    async fn play(&mut self, req: &Request) -> Result<Response> {
+        if let Some(pin) = self.shared.settings.pin.clone() {
+            if !self.authenticated {
+                let nonce = self.shared.nonce.lock().unwrap().clone();
+                let ok = match (req.header("authorization"), nonce) {
+                    (Some(auth), Some(n)) => digest_ok(&req.method, auth, &pin, &n),
+                    _ => false,
+                };
+                if !ok {
+                    if req.header("authorization").is_some() {
+                        log::warn!("wrong receiver PIN from {}", self.peer.ip().to_canonical());
+                    }
+                    let mut b = [0u8; 16];
+                    openssl::rand::rand_bytes(&mut b)?;
+                    let n: String = b.iter().map(|x| format!("{x:02x}")).collect();
+                    *self.shared.nonce.lock().unwrap() = Some(n.clone());
+                    return Ok(Response::status(401, "Unauthorized").header("WWW-Authenticate", format!("Digest realm=\"airplay\", nonce=\"{n}\"")));
+                }
+                self.authenticated = true;
+            }
+        }
+        let Some(url) = play_url(req) else { bail!("play: no Content-Location") };
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            log::warn!("play: refusing non-HTTP URL from {}", self.peer.ip().to_canonical());
+            return Ok(Response::status(400, "Bad Request"));
+        }
+        let name = req.header("x-apple-device-name").map(str::to_string).unwrap_or_else(|| self.peer.ip().to_canonical().to_string());
+        self.stop_mirror();
+        self.stop_url();
+        let (tx, rx) = oneshot::channel();
+        let title = format!("{name} (AirPlay)");
+        if self.shared.ui.send(super::UiRequest::OpenUrl { title, url, reply: tx }).await.is_err() || !rx.await.unwrap_or(false) {
+            return Ok(Response::status(500, "Internal Server Error"));
+        }
+        self.url_play = true;
+        if !self.streaming {
+            let (kill_tx, kill_rx) = oneshot::channel();
+            self.shared.claim(self.id, kill_tx);
+            self.kill_rx = Some(kill_rx);
+            self.streaming = true;
+            log::info!("playing the screen of {name} ({})", self.peer.ip().to_canonical());
+            let _ = self.shared.events.send(ReceiverEvent::ClientConnected { name });
+        }
+        Ok(Response::ok())
     }
 
     /// "AirPlay code" pairing with the PIN from settings.
@@ -338,6 +410,8 @@ impl Session {
         d.insert("sourceVersion".into(), Value::String(mdns::SRCVERS.into()));
         d.insert("keepAliveSendStatsAsBody".into(), Value::Boolean(true));
         d.insert("model".into(), Value::String(mdns::MODEL.into()));
+        // Lets another Airway tell this receiver from a real Apple TV.
+        d.insert("airway".into(), Value::String(env!("CARGO_PKG_VERSION").into()));
         if req.header("cseq").is_none() {
             return Ok(Response::ok().plist(Value::Dictionary(d)));
         }
@@ -513,6 +587,19 @@ impl Session {
     }
 }
 
+/// The stream URL of a `POST /play`: text parameters ("Content-Location:
+/// URL") or a binary plist with a Content-Location key.
+fn play_url(req: &Request) -> Option<String> {
+    if let Ok(v) = Value::from_reader(std::io::Cursor::new(&req.body)) {
+        if let Some(u) = v.as_dictionary().and_then(|d| d.get("Content-Location")).and_then(Value::as_string) {
+            return Some(u.to_string());
+        }
+    }
+    String::from_utf8_lossy(&req.body)
+        .lines()
+        .find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case("Content-Location")).map(|(_, v)| v.trim().to_string()))
+}
+
 /// RFC 2617 digest check (with or without qop), as AirPlay senders do it.
 pub fn digest_ok(method: &str, auth: &str, password: &str, nonce: &str) -> bool {
     use openssl::hash::{MessageDigest, hash};
@@ -594,6 +681,7 @@ pub async fn serve(shared: Arc<Shared>, sock: TcpStream, peer: SocketAddr, id: u
         kill_rx: None,
         authenticated: false,
         pin_srp: None,
+        url_play: false,
     };
     loop {
         let kill = async {
@@ -633,6 +721,24 @@ pub async fn serve(shared: Arc<Shared>, sock: TcpStream, peer: SocketAddr, id: u
 
 #[cfg(test)]
 mod tests {
+    fn req(ct: &str, body: Vec<u8>) -> super::Request {
+        let mut headers = std::collections::HashMap::new();
+        headers.insert("content-type".to_string(), ct.to_string());
+        super::Request { method: "POST".into(), path: "/play".into(), protocol: "HTTP/1.1".into(), headers, body }
+    }
+
+    #[test]
+    fn play_url_text_and_plist() {
+        let r = req("text/parameters", b"Content-Location: http://192.168.0.5:8091/abc/live.m3u8\r\nStart-Position: 0.000000\r\n".to_vec());
+        assert_eq!(super::play_url(&r).as_deref(), Some("http://192.168.0.5:8091/abc/live.m3u8"));
+        let mut d = plist::Dictionary::new();
+        d.insert("Content-Location".into(), plist::Value::String("https://example.test/v.m3u8".into()));
+        let mut body = vec![];
+        plist::Value::Dictionary(d).to_writer_binary(&mut body).unwrap();
+        assert_eq!(super::play_url(&req("application/x-apple-binary-plist", body)).as_deref(), Some("https://example.test/v.m3u8"));
+        assert_eq!(super::play_url(&req("text/parameters", b"Start-Position: 0\r\n".to_vec())), None);
+    }
+
     #[test]
     fn digest_rfc2617_example() {
         // RFC 2617 section 3.5 example

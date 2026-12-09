@@ -27,6 +27,8 @@ Building, packaging, how Airway works inside, and how to test it. For using Airw
 - **Stalls:** Airway never pauses the TV, so if the TV reports *paused* after playback started, Airway asks it to play again.
 - **Require Password:** the TV's Digest challenges are answered with the saved password.
 
+**Mirroring to another Airway** (`UrlSession` in `src/airplay_video/session.rs`, `play` in `src/receiver/rtsp.rs`). Airway's receiver presents itself as an Apple TV 3, so senders treat `AppleTV2,*`/`AppleTV3,*` devices as URL receivers: the same live HLS stream as for an Apple TV, sent with the original AirPlay video request, `POST /play` (`Content-Location: <url>`), then `GET /playback-info` as a heartbeat and `POST /stop`. No pairing; a receiver PIN is checked as an RFC 2617 Digest password. The receiver plays the URL with `playbin` in the mirror window. Its `/info` includes an `airway` key with its version. If a device's IPv6 address doesn't answer, the sender looks up its IPv4 address over mDNS.
+
 **Chromecast** (`src/cast/`). Devices are found via `_googlecast._tcp`. Audio goes to a PipeWire null sink (`airway_cast`), which GStreamer encodes to MP3. The stream is served over HTTP on port 8090, at a random URL and only to the devices being cast to. A Cast v2 session (protobuf over TLS, port 8009) launches Google's Default Media Receiver and loads the stream.
 
 - **Sync:** for speakers that aren't a Google Home group, each one reports its playback position every 2 s, and Airway skips MP3 frames in the feeds of speakers that are ahead.
@@ -61,6 +63,7 @@ cargo run --example airplay_password_test          # password-protected AirPlay 
 cargo run --example password_flag_probe            # which AirPlay devices have "Require Password" on
 cargo run --example mirror_hls_test                # the screen-mirroring stream (test pattern) decodes over HTTP
 cargo run --example mirror_keepalive_test          # a kept-alive connection can't outlive a mirroring session
+cargo run --example url_mirror_test -- 127.0.0.1:7000 10 [PIN]  # mirroring to an Airway receiver, end to end
 cargo run --example window_capture_test            # frames GNOME delivers for a picked screen or window
 cargo run --example window_mirror_test             # the real mirroring pipeline on a picked window, no TV
 ```

@@ -277,7 +277,7 @@ impl ksni::Tray for Tray {
             m.push(label(format!("    \u{26a0}\u{fe0f} {err}")));
         }
         // Screen mirroring to Apple TVs.
-        let tvs: Vec<_> = v.devices.iter().filter(|d| crate::airplay_video::is_video_device(d)).collect();
+        let tvs: Vec<_> = v.devices.iter().filter(|d| crate::airplay_video::can_mirror_to(d)).collect();
         if !tvs.is_empty() {
             m.push(MenuItem::Separator);
             m.push(StandardItem { label: "Mirror screen to".into(), icon_name: "video-display-symbolic".into(), enabled: false, ..Default::default() }.into());

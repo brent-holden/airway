@@ -11,7 +11,7 @@
       <li>Send desktop audio to AirPlay speakers, Apple TVs and HomePods</li>
       <li>Send desktop audio to Chromecast, Google/Nest speakers and speaker groups</li>
       <li>Play to several speakers at once, mixing AirPlay and Chromecast</li>
-      <li>Mirror your screen or a single window to an Apple TV, with sound</li>
+      <li>Mirror your screen or a single window to an Apple TV or another computer running Airway, with sound</li>
       <li>Act as an AirPlay screen-mirroring receiver for iPad and iPhone</li>
     </ul>
   </description>
@@ -35,6 +35,9 @@
   </keywords>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.7.0" date="2026-12-09">
+      <description><p>Mirror your screen to another computer running Airway.</p></description>
+    </release>
     <release version="0.6.1" date="2026-12-09">
       <description><p>AirPlay devices show up on their own: Airway looks for them again every 30 seconds and right after the firewall is opened.</p></description>
     </release>

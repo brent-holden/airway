@@ -3,7 +3,7 @@
 AirPlay and Chromecast for your Linux desktop. Airway is a tray app that lets you:
 
 - **play your desktop audio** on AirPlay speakers, Apple TVs and Chromecasts, one at a time or several at once;
-- **mirror your screen**, or a single window, **to an Apple TV**, with sound;
+- **mirror your screen**, or a single window, **to an Apple TV or another computer running Airway**, with sound;
 - **show an iPad or iPhone's screen** on your computer.
 
 Tested with Apple TVs on tvOS 26 and 27, and iOS 27.
@@ -16,8 +16,8 @@ The Flatpak works on any distribution and brings its own video codecs, so there'
 
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-wget https://github.com/brent-holden/airway/releases/download/v0.6.1/airway-0.6.1.flatpak
-flatpak install --user airway-0.6.1.flatpak
+wget https://github.com/brent-holden/airway/releases/download/v0.7.0/airway-0.7.0.flatpak
+flatpak install --user airway-0.7.0.flatpak
 ```
 
 Flatpak can't install a bundle straight from a URL, so it's downloaded first. To update, do the same with the new release.
@@ -26,7 +26,7 @@ Flatpak can't install a bundle straight from a URL, so it's downloaded first. To
 
 ```sh
 sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
-sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.6.1/airway-0.6.1-1.fc45.x86_64.rpm
+sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.7.0/airway-0.7.0-1.fc45.x86_64.rpm
 ```
 
 The first line enables [RPM Fusion](https://rpmfusion.org/Configuration), which screen mirroring needs for its video codecs. Audio works without it.
@@ -52,7 +52,7 @@ Everything happens in the tray menu.
 
 **Send audio to.** Tick one or more speakers to play your desktop audio there, and **This computer** to bring it back. Chromecasts play in sync with each other; AirPlay and Chromecast together can't be synced. Expect about 2 s of delay to AirPlay and 3–5 s to Chromecast, so it suits music better than video.
 
-**Mirror screen to.** Pick an Apple TV, then choose your screen or a window in GNOME's sharing dialog. Your desktop sound goes with it. Click the TV again to stop.
+**Mirror screen to.** Pick an Apple TV, or another computer running Airway with its receiver on, then choose your screen or a window in GNOME's sharing dialog. Your desktop sound goes with it. Click it again to stop. If the other computer has a receiver PIN, Airway asks for it once.
 
 **AirPlay receiver.** Turn it on, then pick **Airway** under *Screen Mirroring* on your iPad or iPhone. Its screen appears in a window: double-click or press <kbd>F11</kbd> for full screen. To require a code, set **Settings → Receiver PIN**.
 
@@ -78,6 +78,7 @@ Airway checks for common problems itself and lists them at the top of the tray m
 | An iPad's mirrored screen is garbled | The RPM needs RPM Fusion's H.264 decoder: `sudo dnf install libavcodec-freeworld`. |
 | The iPad doesn't list Airway | Check that the receiver is on (🟢) and the iPad is on the same network. |
 | An Apple TV says "too many attempts" | Wait a minute or two and try pairing again. |
+| Mirroring to another computer fails with a timeout | Its firewall blocks the receiver: on that computer, click **❗ Fix firewall…** in Airway. |
 
 **Logs:** `journalctl --user -t airway -f`.
 

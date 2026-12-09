@@ -49,8 +49,48 @@ pub fn device_id(dev: &crate::audio_out::AirPlaySink) -> Option<String> {
 }
 
 /// Devices that can play video (Apple TVs).
+/// A modern Apple TV: paired (HomeKit-style) for audio and mirroring.
 pub fn is_video_device(dev: &crate::audio_out::AirPlaySink) -> bool {
-    dev.model.starts_with("AppleTV")
+    dev.model.starts_with("AppleTV") && !is_url_receiver(dev)
+}
+
+/// Plays a stream URL sent with the original AirPlay video request
+/// (`POST /play`): another computer running Airway (its receiver presents
+/// itself as an Apple TV 3), or an old Apple TV 2 or 3. No pairing.
+pub fn is_url_receiver(dev: &crate::audio_out::AirPlaySink) -> bool {
+    dev.model.starts_with("AppleTV2,") || dev.model.starts_with("AppleTV3,")
+}
+
+/// An address for the device that answers. PipeWire may list a device by
+/// its IPv6 address while the device's firewall only lets IPv4 in; if IPv6
+/// doesn't answer quickly, look up its IPv4 address over mDNS instead.
+pub async fn reachable(addr: std::net::SocketAddr, dev: &crate::audio_out::AirPlaySink) -> std::net::SocketAddr {
+    if addr.is_ipv4() {
+        return addr;
+    }
+    let quick = tokio::time::timeout(std::time::Duration::from_millis(1500), tokio::net::TcpStream::connect(addr)).await;
+    if matches!(quick, Ok(Ok(_))) {
+        return addr;
+    }
+    let host = dev.args.as_ref().and_then(|a| a.get("raop.hostname")).and_then(|v| v.as_str()).map(str::to_string);
+    let found = crate::avahi::browse("_airplay._tcp", std::time::Duration::from_secs(3)).await.unwrap_or_default();
+    let v4 = found
+        .iter()
+        .filter(|r| r.addr.is_ipv4())
+        .find(|r| r.name == dev.label || host.as_deref().is_some_and(|h| r.host.eq_ignore_ascii_case(h)))
+        .map(|r| r.addr);
+    match v4 {
+        Some(ip) => {
+            log::info!("{} doesn't answer on {addr}; using {ip}", dev.label);
+            std::net::SocketAddr::new(ip, addr.port())
+        }
+        None => addr,
+    }
+}
+
+/// Shown under "Mirror screen to".
+pub fn can_mirror_to(dev: &crate::audio_out::AirPlaySink) -> bool {
+    is_video_device(dev) || is_url_receiver(dev)
 }
 
 /// True if the AirPlay device advertises "Require Password" (status flag

@@ -166,10 +166,13 @@ pub fn rename(app: &gtk::Application, current: &str, on_save: impl Fn(String) + 
 }
 
 /// Password prompt for a password-protected AirPlay speaker.
-pub fn password(app: &gtk::Application, label: &str, wrong: bool, on_ok: impl Fn(String) + 'static) {
+/// `pin`: the device is another computer running Airway, which asks for the
+/// receiver PIN set there rather than an AirPlay password.
+pub fn password(app: &gtk::Application, label: &str, wrong: bool, pin: bool, on_ok: impl Fn(String) + 'static) {
+    let what = if pin { "receiver PIN" } else { "AirPlay password" };
     let window = gtk::Window::builder()
         .application(app)
-        .title(format!("AirPlay password for {label}"))
+        .title(format!("{} for {label}", if pin { "Receiver PIN" } else { "AirPlay password" }))
         .default_width(420)
         .resizable(false)
         .build();
@@ -181,10 +184,10 @@ pub fn password(app: &gtk::Application, label: &str, wrong: bool, on_ok: impl Fn
         .margin_start(18)
         .margin_end(18)
         .build();
-    let text = if wrong {
-        format!("That password was rejected by {label}. Try again:")
-    } else {
-        format!("{label} is protected with an AirPlay password. Airway will remember it.")
+    let text = match (wrong, pin) {
+        (true, _) => format!("That {what} was rejected by {label}. Try again:"),
+        (false, true) => format!("{label} asks for its receiver PIN (set in Airway's settings on that computer). Airway will remember it."),
+        (false, false) => format!("{label} is protected with an AirPlay password. Airway will remember it."),
     };
     let hint = gtk::Label::builder().label(text).wrap(true).xalign(0.0).build();
     if wrong {

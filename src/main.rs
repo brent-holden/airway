@@ -168,7 +168,7 @@ enum AfterPair {
 
 struct MirrorState {
     capture: capture::Mirror,
-    session: session::PlaySession,
+    session: session::Mirroring,
     prev_targets: Vec<String>,
     node: String,
     label: String,
@@ -359,7 +359,7 @@ impl Controller {
                                 let wrong = access == raop_probe::Access::WrongPassword;
                                 let _ = self
                                     .ui
-                                    .send(UiRequest::AskPassword { node: node.clone(), label: dev.label.clone(), wrong })
+                                    .send(UiRequest::AskPassword { node: node.clone(), label: dev.label.clone(), wrong, pin: false })
                                     .await;
                                 return true;
                             }
@@ -471,6 +471,17 @@ impl Controller {
                 self.view.restore_audio = self.cfg.restore_audio;
                 self.cfg.save();
             }
+            // Another Airway's receiver PIN (or an old Apple TV's password):
+            // save it and mirror again.
+            Command::SetAirPlayPassword { node, password }
+                if self.view.devices.iter().any(|d| d.node == node && airplay_video::is_url_receiver(d)) =>
+            {
+                if let Some(name) = self.view.devices.iter().find(|d| d.node == node).and_then(|d| d.args.as_ref()).and_then(raop_password::raop_name) {
+                    self.passwords.set(&name, Some(password));
+                }
+                self.after_password = None;
+                return Box::pin(self.command(Command::MirrorTo(node))).await;
+            }
             Command::SetAirPlayPassword { node, password } if self.is_paired_tv(&node) => {
                 // Paired Apple TV with "Require Password": save it, then retry
                 // (the TV checks it during the session).
@@ -509,7 +520,7 @@ impl Controller {
                         }
                     }
                     raop_probe::Access::WrongPassword => {
-                        let _ = self.ui.send(UiRequest::AskPassword { node, label: dev.label, wrong: true }).await;
+                        let _ = self.ui.send(UiRequest::AskPassword { node, label: dev.label, wrong: true, pin: false }).await;
                     }
                     other => {
                         self.view.audio_error = raop_probe::advice(&dev.label, &dev.model, &other);
@@ -682,10 +693,15 @@ impl Controller {
     async fn mirror_to(&mut self, node: String) -> Result<()> {
         self.stop_mirror().await;
         let (dev, addr, iface, id) = self.tv(&node)?;
+        let addr = airplay_video::reachable(addr, &dev).await;
         let ip = addr.ip();
-        let Some(cred) = self.pairings.get(&id).cloned() else {
+        // Another Airway (or an old Apple TV) plays a URL: no pairing.
+        let url_receiver = airplay_video::is_url_receiver(&dev);
+        let cred = match self.pairings.get(&id).cloned() {
+            _ if url_receiver => None,
+            Some(c) => Some(c),
             // First time: the TV shows a PIN; ask for it, then come back here.
-            return self.begin_pairing(node, AfterPair::Mirror).await;
+            None => return self.begin_pairing(node, AfterPair::Mirror).await,
         };
 
         self.view.mirroring = Some((node.clone(), false));
@@ -714,7 +730,15 @@ impl Controller {
         let url = cap.url_for(ip, local);
         log::info!("mirroring to {} via {url}", dev.label);
         let pw = self.saved_password(&dev);
-        let sess = match session::PlaySession::start(addr, iface.as_deref(), &cred, &url, &self.cfg.receiver_name, pw.as_deref()).await {
+        let started = match &cred {
+            Some(cred) => session::PlaySession::start(addr, iface.as_deref(), cred, &url, &self.cfg.receiver_name, pw.as_deref())
+                .await
+                .map(session::Mirroring::Tv),
+            None => session::UrlSession::start(addr, iface.as_deref(), &url, &self.cfg.receiver_name, pw.as_deref())
+                .await
+                .map(session::Mirroring::Url),
+        };
+        let sess = match started {
             Ok(s) => s,
             Err(e) => {
                 cap.stop();
@@ -810,7 +834,8 @@ impl Controller {
     async fn ask_password(&mut self, node: &str, label: &str, wrong: bool, then: AfterPair) {
         log::info!("{label} asks for its AirPlay password{}", if wrong { " (saved one was rejected)" } else { "" });
         self.after_password = Some((node.to_string(), then));
-        let _ = self.ui.send(UiRequest::AskPassword { node: node.to_string(), label: label.to_string(), wrong }).await;
+        let pin = self.view.devices.iter().any(|d| d.node == node && airplay_video::is_url_receiver(d));
+        let _ = self.ui.send(UiRequest::AskPassword { node: node.to_string(), label: label.to_string(), wrong, pin }).await;
     }
 
     async fn restore_after_mirror(&mut self, prev: Vec<String>) {
@@ -1333,6 +1358,25 @@ fn main() -> Result<()> {
                             }
                         }
                     }
+                    UiRequest::OpenUrl { title, url, reply } => {
+                        if let Some(w) = window.take() {
+                            w.close();
+                        }
+                        let cfg = Config::load();
+                        let tx = cmd_tx.clone();
+                        match video::VideoWindow::open_url(&app, &title, &url, cfg.fullscreen, move || {
+                            let _ = tx.send(Command::DisconnectClient);
+                        }) {
+                            Ok(w) => {
+                                window = Some(w);
+                                let _ = reply.send(true);
+                            }
+                            Err(e) => {
+                                log::error!("video window: {e:#}");
+                                let _ = reply.send(false);
+                            }
+                        }
+                    }
                     UiRequest::CloseVideo => {
                         if let Some(w) = window.take() {
                             w.close();
@@ -1357,9 +1401,9 @@ fn main() -> Result<()> {
                             let _ = tx.send(Command::SubmitPin { node: node.clone(), pin });
                         });
                     }
-                    UiRequest::AskPassword { node, label, wrong } => {
+                    UiRequest::AskPassword { node, label, wrong, pin } => {
                         let tx = cmd_tx.clone();
-                        help_window::password(&app, &label, wrong, move |password| {
+                        help_window::password(&app, &label, wrong, pin, move |password| {
                             let _ = tx.send(Command::SetAirPlayPassword { node: node.clone(), password });
                         });
                     }

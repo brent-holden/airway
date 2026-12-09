@@ -46,6 +46,13 @@ pub enum UiRequest {
         reply: oneshot::Sender<Option<gstreamer_app::AppSrc>>,
     },
     CloseVideo,
+    /// Open the mirror window playing a stream URL (another Airway sending
+    /// its screen); replies whether it started.
+    OpenUrl {
+        title: String,
+        url: String,
+        reply: oneshot::Sender<bool>,
+    },
     /// Show the "setup needed" window.
     ShowHelp { title: String, text: String, can_fix: bool, copy: Option<String>, recheck: bool },
     ShowAbout,
@@ -57,7 +64,8 @@ pub enum UiRequest {
     /// `password`: None = PIN on screen; Some(wrong) = AirPlay password is the code.
     AskPin { node: String, label: String, password: Option<bool> },
     /// Ask for an AirPlay speaker's password.
-    AskPassword { node: String, label: String, wrong: bool },
+    /// `pin`: it's another Airway's receiver PIN, not an AirPlay password.
+    AskPassword { node: String, label: String, wrong: bool, pin: bool },
     /// Controller finished shutting down; quit the GTK app.
     Quit,
 }

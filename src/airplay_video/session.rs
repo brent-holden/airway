@@ -25,7 +25,7 @@ pub struct Response {
 }
 
 impl Response {
-    fn plist(&self) -> Option<Dictionary> {
+    pub fn plist(&self) -> Option<Dictionary> {
         Value::from_reader(std::io::Cursor::new(&self.body)).ok()?.into_dictionary()
     }
 }
@@ -623,6 +623,76 @@ impl PlaySession {
     pub async fn stop(mut self) {
         if let Some(b) = self.base.take() {
             b.teardown().await;
+        }
+    }
+}
+
+/// Mirroring to a device that plays a stream URL (`POST /play`, the
+/// original AirPlay video request): another Airway receiver or an old
+/// Apple TV. No pairing; a receiver PIN is answered as a Digest password.
+pub struct UrlSession {
+    conn: Option<Conn>,
+}
+
+impl UrlSession {
+    pub async fn start(addr: SocketAddr, iface: Option<&str>, url: &str, sender_name: &str, password: Option<&str>) -> Result<Self> {
+        let mut c = Conn::open(addr, iface).await?;
+        c.password = password.map(str::to_string);
+        let body = format!("Content-Location: {url}\r\nStart-Position: 0.000000\r\n");
+        let headers = format!("X-Apple-Device-Name: {sender_name}\r\n");
+        let r = c.request("POST", "/play", "HTTP/1.1", &headers, Some("text/parameters"), body.as_bytes()).await?;
+        log::debug!("POST /play -> {}", r.status);
+        match r.status {
+            200..=299 => Ok(Self { conn: Some(c) }),
+            401 => Err(PasswordRequired { wrong: password.is_some() }.into()),
+            s => bail!("the receiver refused to play the stream ({s})"),
+        }
+    }
+
+    /// Heartbeat: the receiver is still there.
+    pub async fn tick(&mut self) -> Result<()> {
+        let c = self.conn.as_mut().context("session closed")?;
+        let r = c.request("GET", "/playback-info", "HTTP/1.1", "", None, &[]).await?;
+        if !(200..300).contains(&r.status) {
+            bail!("the receiver stopped ({})", r.status);
+        }
+        Ok(())
+    }
+
+    pub async fn stop(mut self) {
+        if let Some(mut c) = self.conn.take() {
+            let _ = tokio::time::timeout(Duration::from_secs(2), c.request("POST", "/stop", "HTTP/1.1", "", None, &[])).await;
+        }
+    }
+}
+
+/// A screen-mirroring session, to either kind of receiver.
+pub enum Mirroring {
+    /// Modern Apple TV: paired, play-queue flow.
+    Tv(PlaySession),
+    /// Airway receiver or old Apple TV: `POST /play`.
+    Url(UrlSession),
+}
+
+impl Mirroring {
+    pub async fn tick(&mut self) -> Result<()> {
+        match self {
+            Mirroring::Tv(s) => s.tick().await,
+            Mirroring::Url(s) => s.tick().await,
+        }
+    }
+    /// The receiver has started playing (URL receivers accept /play only
+    /// once they're playing; segment fetches confirm it).
+    pub fn has_played(&self) -> bool {
+        match self {
+            Mirroring::Tv(s) => s.has_played(),
+            Mirroring::Url(_) => true,
+        }
+    }
+    pub async fn stop(self) {
+        match self {
+            Mirroring::Tv(s) => s.stop().await,
+            Mirroring::Url(s) => s.stop().await,
         }
     }
 }

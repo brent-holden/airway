@@ -91,7 +91,49 @@ impl VideoWindow {
         });
         // Fixed latency acts as a jitter buffer and keeps video level with audio.
         pipeline.set_latency(gst::ClockTime::from_mseconds(latency_ms));
+        let w = Self::build(app, title, fullscreen, on_user_close, pipeline, paintable, frames)?;
+        Ok((w, src))
+    }
 
+    /// Plays a stream URL (another Airway mirroring to this computer, via
+    /// `POST /play`) in the same window, with its sound.
+    pub fn open_url(
+        app: &gtk::Application,
+        title: &str,
+        url: &str,
+        fullscreen: bool,
+        on_user_close: impl Fn() + 'static,
+    ) -> Result<Self> {
+        let (sink, paintable) = make_sink()?;
+        let playbin = gst::ElementFactory::make("playbin")
+            .property("uri", url)
+            .property("video-sink", &sink)
+            .build()
+            .context("playbin missing (install gstreamer1-plugins-base)")?;
+        let pipeline = playbin.downcast::<gst::Pipeline>().map_err(|_| anyhow::anyhow!("playbin is not a pipeline"))?;
+        let frames = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let f = frames.clone();
+        if let Some(pad) = sink.static_pad("sink") {
+            pad.add_probe(gst::PadProbeType::BUFFER, move |_, _| {
+                if f.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0 {
+                    log::info!("first frame of the mirrored stream shown");
+                }
+                gst::PadProbeReturn::Ok
+            });
+        }
+        Self::build(app, title, fullscreen, on_user_close, pipeline, paintable, frames)
+    }
+
+    /// The window around a video pipeline, with full-screen controls.
+    fn build(
+        app: &gtk::Application,
+        title: &str,
+        fullscreen: bool,
+        on_user_close: impl Fn() + 'static,
+        pipeline: gst::Pipeline,
+        paintable: gdk::Paintable,
+        frames: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    ) -> Result<Self> {
         let bus_watch = pipeline.bus().unwrap().add_watch_local(|_, msg| {
             use gst::MessageView;
             match msg.view() {
@@ -264,7 +306,7 @@ impl VideoWindow {
         }
         window.present();
         pipeline.set_state(gst::State::Playing).context("video pipeline won't start")?;
-        Ok((Self { window, frames, pipeline, closing, _bus_watch: bus_watch }, src))
+        Ok(Self { window, frames, pipeline, closing, _bus_watch: bus_watch })
     }
 
     pub fn close(self) {
