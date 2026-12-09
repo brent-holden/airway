@@ -621,8 +621,31 @@ impl Controller {
         if let Some((dev, _)) = diagnose::lan().await {
             issues.extend(diagnose::route_issues(&dev, &inp.airplay).await);
         }
-        if !self.view.refused.is_empty() {
-            let mut advice: Vec<String> = self.view.refused.values().map(|(_, a)| a.clone()).collect();
+        // 🔒 = needs a code (unpaired Apple TV, or an AirPlay password);
+        // those aren't problems, so they stay out of the warning list.
+        let tvs: Vec<(String, bool)> = self
+            .view
+            .devices
+            .iter()
+            .filter(|d| airplay_video::is_video_device(d))
+            .map(|d| (d.node.clone(), self.is_paired_tv(&d.node)))
+            .collect();
+        self.view.unpaired_tvs = tvs.iter().filter(|(_, p)| !p).map(|(n, _)| n.clone()).collect();
+        self.view.locked = self
+            .view
+            .refused
+            .iter()
+            .filter(|(node, (why, _))| {
+                why == "needs a password"
+                    || why == "wrong password"
+                    || (why == "blocked by its settings" && self.view.unpaired_tvs.contains(*node))
+            })
+            .map(|(n, _)| n.clone())
+            .collect();
+        let broken: Vec<&(String, String)> =
+            self.view.refused.iter().filter(|(n, _)| !self.view.locked.contains(*n)).map(|(_, v)| v).collect();
+        if !broken.is_empty() {
+            let mut advice: Vec<String> = broken.iter().map(|(_, a)| a.clone()).collect();
             advice.sort();
             let n = advice.len();
             issues.push(diagnose::Issue {
