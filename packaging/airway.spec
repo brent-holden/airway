@@ -1,7 +1,7 @@
 %global app_id io.github.airway.Airway
 
 Name:           airway
-Version:        0.2.0
+Version:        0.2.1
 Release:        1%{?dist}
 Summary:        AirPlay/Chromecast audio sender and AirPlay mirroring receiver
 
@@ -115,6 +115,9 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{app_id}.meta
 %{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %changelog
+* Tue Dec 08 2026 Brent Holden - 0.2.1-1
+- Explain that a password can't bypass "people sharing this Home" and how to use one instead
+
 * Tue Dec 08 2026 Brent Holden - 0.2.0-1
 - Password-protected AirPlay speakers (Digest/Basic), verified before saving
 - Full-screen button and hints in the AirPlay mirror window

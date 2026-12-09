@@ -231,13 +231,14 @@ pub fn advice(name: &str, model: &str, access: &Access) -> Option<String> {
     let k = kind(model);
     let steps = match k {
         "Apple TV" => "On the Apple TV:\n  1. Open Settings\n  2. Go to AirPlay and HomeKit\n  3. Select Allow Access\n  \
-                       4. Choose \"Everyone\" or \"Anyone on the Same Network\"\n  5. Make sure Require Password is off",
+                       4. Choose \"Anyone on the Same Network\" (or \"Everyone\")\n  \
+                       5. Optional: turn on Require Password. Airway will ask for it and remember it",
         "HomePod" => "On an iPhone or iPad:\n  1. Open the Home app\n  2. Tap ⋯ → Home Settings → Speakers & TV\n  \
-                      3. Under Allow Speaker & TV Access, choose \"Everyone\" or \"Anyone on the Same Network\"\n  \
-                      4. Make sure Require Password is off",
+                      3. Under Allow Speaker & TV Access, choose \"Anyone on the Same Network\" (or \"Everyone\")\n  \
+                      4. Optional: turn on Require Password. Airway will ask for it and remember it",
         "Mac" => "On that Mac:\n  1. Open System Settings → General → AirDrop & Handoff\n  2. Make sure AirPlay Receiver is on\n  \
-                  3. Set \"Allow AirPlay for\" to \"Anyone on the same network\" or \"Everyone\"\n  \
-                  4. Make sure Require Password is off",
+                  3. Set \"Allow AirPlay for\" to \"Anyone on the same network\" (or \"Everyone\")\n  \
+                  4. Optional: turn on Require Password. Airway will ask for it and remember it",
         _ => "Open the speaker's AirPlay settings and allow AirPlay from everyone on the network, without a password.",
     };
     Some(match access {
@@ -245,7 +246,10 @@ pub fn advice(name: &str, model: &str, access: &Access) -> Option<String> {
         Access::Forbidden => format!(
             "{name} ({k}) is set to only accept AirPlay from Apple devices in your Home, so it turned this computer \
              away (it answered \"403 Forbidden\"). This isn't a problem with your computer, network or firewall; \
-             it's a setting on the {k} itself, and Apple's default.\n\n{steps}\n\nThen pick {name} in Airway again."
+             it's a setting on the {k} itself, and Apple's default.\n\n\
+             A password can't get past this setting: it only admits devices signed into your Apple Home, which a \
+             Linux computer can't join. To allow Airway, with or without a password:\n\n{steps}\n\n\
+             Then pick {name} in Airway again."
         ),
         Access::NeedsPassword => format!(
             "{name} ({k}) is protected with an AirPlay password. Click it in Airway's menu and enter the password; \
