@@ -1,7 +1,7 @@
 %global app_id io.github.airway.Airway
 
 Name:           airway
-Version:        0.4.0
+Version:        0.4.1
 Release:        1%{?dist}
 Summary:        AirPlay/Chromecast audio sender and AirPlay mirroring receiver
 
@@ -115,6 +115,9 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{app_id}.meta
 %{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %changelog
+* Wed Dec 09 2026 Brent Holden - 0.4.1-1
+- Apple TVs: one pairing covers audio and mirroring; same icon in both lists
+
 * Wed Dec 09 2026 Brent Holden - 0.4.0-1
 - Apple TVs with Require Password: prompt for and remember the AirPlay password
 - Menu icons: 🔢 PIN needed, 🔒 password needed, ⚠️ broken
