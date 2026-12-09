@@ -143,6 +143,9 @@ struct Controller {
     /// Pairing in progress: node, connection, state, what next, and whether the
     /// code is the TV's AirPlay password (true) or an on-screen PIN.
     pending_pair: Option<(String, session::Conn, hap::PairSetup, AfterPair, bool)>,
+    /// Unpaired Apple TVs: whether "Require Password" is on (the password is
+    /// then the pairing code). Checked once per TV.
+    tv_password: std::collections::HashMap<String, bool>,
     mirror: Option<MirrorState>,
     /// AirPlay node -> paired AirPlay 2 audio stream (Apple TVs).
     ap2: std::collections::HashMap<String, airplay_video::audio::Ap2Sink>,
@@ -826,15 +829,28 @@ impl Controller {
             .map(|d| (d.node.clone(), self.is_paired_tv(&d.node)))
             .collect();
         self.view.unpaired_tvs = tvs.iter().filter(|(_, p)| !p).map(|(n, _)| n.clone()).collect();
-        // Apple TVs are reached by pairing (one PIN covers audio and
-        // mirroring; a TV password is asked for afterwards if set).
-        self.view.needs_pin = self.view.unpaired_tvs.clone();
+        // Apple TVs are reached by pairing, which covers audio and mirroring.
+        // With "Require Password" on, the password is the pairing code: show
+        // 🔒 for those and 🔢 (a code shown on the TV) for the rest.
+        let unknown: Vec<String> = self.view.unpaired_tvs.iter().filter(|n| !self.tv_password.contains_key(*n)).cloned().collect();
+        let probes: Vec<_> = unknown
+            .iter()
+            .filter_map(|n| self.tv(n).ok().map(|(_, addr, iface, _)| (n.clone(), addr, iface)))
+            .map(|(n, addr, iface)| async move { (n, airplay_video::password_protected(addr, iface.as_deref()).await) })
+            .collect();
+        for (n, pw) in futures_util::future::join_all(probes).await {
+            self.tv_password.insert(n, pw);
+        }
+        let (pw_tvs, pin_tvs): (Vec<String>, Vec<String>) =
+            self.view.unpaired_tvs.iter().cloned().partition(|n| self.tv_password.get(n).copied().unwrap_or(false));
+        self.view.needs_pin = pin_tvs.into_iter().collect();
         let tv_nodes: std::collections::HashSet<String> = tvs.iter().map(|(n, _)| n.clone()).collect();
         let refused = &self.view.refused;
         self.view.needs_password = refused
             .iter()
             .filter(|(n, (why, _))| !tv_nodes.contains(*n) && (why == "needs a password" || why == "wrong password"))
             .map(|(n, _)| n.clone())
+            .chain(pw_tvs)
             .collect();
         self.view.refused.retain(|n, _| !tv_nodes.contains(n));
         let broken: Vec<&(String, String)> = self
@@ -958,6 +974,7 @@ async fn controller(
         needs_password: Default::default(),
         pairings: Pairings::load(),
         pending_pair: None,
+        tv_password: Default::default(),
         mirror: None,
         ap2: Default::default(),
         after_password: None,

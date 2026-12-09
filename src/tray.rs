@@ -272,6 +272,7 @@ impl ksni::Tray for Tray {
                     Some((n, true)) if *n == d.node => Light::On,
                     Some((n, false)) if *n == d.node => Light::Connecting,
                     // (Audio "refused" doesn't apply: video uses pairing.)
+                    _ if v.unpaired_tvs.contains(&d.node) && v.needs_password.contains(&d.node) => Light::Password,
                     _ if v.unpaired_tvs.contains(&d.node) => Light::Pin,
                     _ => Light::Off,
                 };

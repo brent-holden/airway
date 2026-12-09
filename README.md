@@ -64,8 +64,8 @@ Everything happens in the tray menu.
 |---|---|
 | 🟢 | selected and working (for the receiver: listening) |
 | 🟡 | connecting |
-| 🔢 | an Apple TV that hasn't been paired yet; click it to pair |
-| 🔒 | needs an AirPlay password; click it to enter it |
+| 🔢 | an Apple TV that hasn't been paired yet; click it, and type in the code the TV shows |
+| 🔒 | needs an AirPlay password: a password-protected speaker, or an Apple TV with *Require Password* that hasn't been paired yet; click it to enter the password |
 | ⚠️ | something else is wrong; the warning at the top of the menu and **Show details…** explain what |
 
 Each destination also shows an AirPlay or Chromecast glyph on the right, which lights up when it's in use.
@@ -106,7 +106,7 @@ Speakers with an AirPlay password (an AirPort Express, or shairport-sync with a 
 
 Apple TVs on tvOS 27 refuse the older AirPlay protocol that Linux audio uses, but they accept a **paired** sender. Airway pairs once per Apple TV, and that pairing covers both audio and screen mirroring.
 
-**To pair,** click a 🔢 Apple TV in either *Send audio to* or *Mirror screen to*:
+**To pair,** click an unpaired Apple TV (🔢 or 🔒) in either *Send audio to* or *Mirror screen to*:
 
 - **Normally** the TV shows a 4-digit code. Type it into the window Airway opens.
 - **If the Apple TV has *Require Password* on,** it shows no code: its AirPlay password *is* the pairing code, and Airway asks for the password instead. tvOS applies this setting to every Apple TV in the Home. Airway asks once per TV and never tries one TV's password on another.
