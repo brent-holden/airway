@@ -66,9 +66,11 @@ impl CastManager {
             self.ensure_stream().await?;
             let streamer = self.streamer.as_ref().unwrap();
             let url = streamer.url_for(dev.addr, &dev.iface).await?;
+            streamer.hub.names.lock().unwrap().insert(dev.addr, dev.name.clone());
+            let hub = streamer.hub.clone();
             log::debug!("stream URL for {}: {url}", dev.name);
             let (stop_tx, stop_rx) = oneshot::channel();
-            let task = tokio::spawn(run_session(dev.clone(), url, self.events.clone(), stop_rx));
+            let task = tokio::spawn(run_session(dev.clone(), url, self.events.clone(), stop_rx, hub));
             self.sessions.insert(dev.id.clone(), Session { device: dev.clone(), stop: Some(stop_tx), task });
         }
         if self.sessions.is_empty() {
@@ -107,8 +109,14 @@ impl CastManager {
     }
 }
 
-async fn run_session(dev: CastDevice, url: String, events: mpsc::UnboundedSender<CastEvent>, stop: oneshot::Receiver<()>) {
-    let reason = match session(&dev, &url, &events, stop).await {
+async fn run_session(
+    dev: CastDevice,
+    url: String,
+    events: mpsc::UnboundedSender<CastEvent>,
+    stop: oneshot::Receiver<()>,
+    hub: std::sync::Arc<stream::SyncHub>,
+) {
+    let reason = match session(&dev, &url, &events, stop, &hub).await {
         Ok(None) => return, // we stopped it
         Ok(Some(r)) => Some(r),
         Err(e) => Some(format!("{e:#}")),
@@ -126,6 +134,7 @@ async fn session(
     url: &str,
     events: &mpsc::UnboundedSender<CastEvent>,
     mut stop: oneshot::Receiver<()>,
+    hub: &stream::SyncHub,
 ) -> Result<Option<String>> {
     let addr = SocketAddr::new(dev.addr, dev.port);
     log::info!("casting to {} ({}) at {addr}", dev.name, dev.model);
@@ -144,6 +153,9 @@ async fn session(
     let mut loaded = false;
     let mut playing = false;
     let mut ping = tokio::time::interval(Duration::from_secs(5));
+    // Playback position reports feed multi-speaker synchronisation.
+    let mut position = tokio::time::interval(Duration::from_secs(2));
+    let mut media_session: Option<u64> = None;
     let launch_deadline = tokio::time::Instant::now() + Duration::from_secs(20);
 
     loop {
@@ -154,6 +166,11 @@ async fn session(
                 }
                 log::info!("stopped casting to {}", dev.name);
                 return Ok(None);
+            }
+            _ = position.tick(), if playing => {
+                if let (Some(tid), Some(ms)) = (&transport, media_session) {
+                    w.send(SENDER, tid, NS_MEDIA, &json!({"type": "GET_STATUS", "requestId": next_req(), "mediaSessionId": ms})).await?;
+                }
             }
             _ = ping.tick() => {
                 w.send(SENDER, "receiver-0", NS_HEARTBEAT, &json!({"type": "PING"})).await?;
@@ -213,6 +230,12 @@ async fn session(
                     (NS_MEDIA, "MEDIA_STATUS") => {
                         if let Some(st) = j["status"].as_array().and_then(|a| a.first()) {
                             let state = st["playerState"].as_str().unwrap_or("");
+                            if let Some(ms) = st["mediaSessionId"].as_u64() {
+                                media_session = Some(ms);
+                            }
+                            if let (Some(t), "PLAYING") = (st["currentTime"].as_f64(), state) {
+                                hub.status.lock().unwrap().insert(dev.addr, (t, std::time::Instant::now()));
+                            }
                             log::debug!("{}: {state}", dev.name);
                             if state == "PLAYING" && !playing {
                                 playing = true;

@@ -141,10 +141,7 @@ impl Controller {
             }
         }
         if !unsynced.is_empty() {
-            self.view.audio_error = Some(format!(
-                "Not in sync: {}. Put them in a speaker group in the Google Home app for synced playback",
-                unsynced.join(", ")
-            ));
+            log::info!("syncing independently-cast speakers: {}", unsynced.join(", "));
         }
         self.cast_cover = sessions.iter().map(|(d, c)| (d.id.clone(), c.clone())).collect();
         let cast_now: Vec<_> = sessions.into_iter().map(|(d, _)| d).collect();

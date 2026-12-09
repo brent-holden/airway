@@ -12,10 +12,15 @@ async fn main() -> anyhow::Result<()> {
     };
     let secs: u64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(15);
     let devs = discovery::discover().await?;
-    let dev = devs.iter().find(|d| d.name == name).cloned().ok_or_else(|| anyhow::anyhow!("{name} not found"))?;
+    // Comma-separated names cast to several speakers at once (exercises sync).
+    let wanted: Vec<_> = name
+        .split(',')
+        .map(|n| devs.iter().find(|d| d.name == n.trim()).cloned().ok_or_else(|| anyhow::anyhow!("{n} not found")))
+        .collect::<anyhow::Result<_>>()?;
+    let dev = wanted[0].clone();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let mut m = CastManager::new(tx);
-    m.sync(std::slice::from_ref(&dev)).await?;
+    m.sync(&wanted).await?;
     let mut playing = false;
     let deadline = tokio::time::sleep(std::time::Duration::from_secs(secs));
     tokio::pin!(deadline);
