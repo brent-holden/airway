@@ -16,6 +16,9 @@ pub enum Command {
     ToggleAutostart,
     ToggleRestoreAudio,
     ToggleGrouping,
+    FixFirewall,
+    ShowHelp,
+    About,
     Refresh,
     EditConfig,
     Quit,
@@ -36,6 +39,11 @@ pub struct View {
     pub autostart: bool,
     pub restore_audio: bool,
     pub group_destinations: bool,
+    /// Problems found by self-diagnosis.
+    pub issues: Vec<crate::diagnose::Issue>,
+    /// AirPlay sink node -> why the speaker refuses us.
+    pub refused: std::collections::HashMap<String, String>,
+    pub fixing_firewall: bool,
 }
 
 pub struct Tray {
@@ -138,11 +146,27 @@ impl ksni::Tray for Tray {
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
         let v = &self.view;
-        let mut m = vec![label("Send audio to")];
+        let mut m = vec![];
+        if !v.issues.is_empty() {
+            for i in &v.issues {
+                m.push(label(format!("⚠ {}", i.title)));
+            }
+            if v.issues.iter().any(|i| i.fix == crate::diagnose::Fix::Firewall) {
+                if v.fixing_firewall {
+                    m.push(label("    Updating firewall…"));
+                } else {
+                    m.push(action("    Fix firewall…", "security-high-symbolic", Command::FixFirewall));
+                }
+            }
+            m.push(action("    Show details…", "dialog-information-symbolic", Command::ShowHelp));
+            m.push(MenuItem::Separator);
+        }
+        m.push(label("Send audio to"));
         m.push(check("This computer", v.targets.is_empty(), Command::StopSharing));
         let dests = v.destinations();
         let item = |(name, icon, key): (String, &'static str, String)| {
             let on = v.targets.contains(&key);
+            let name = if v.refused.contains_key(&key) { format!("{name} (not allowed)") } else { name };
             check_icon(name, icon, on, Command::ToggleTarget(key))
         };
         if v.group_destinations {
@@ -192,6 +216,7 @@ impl ksni::Tray for Tray {
             }
             .into(),
         );
+        m.push(action("About Airway", "help-about-symbolic", Command::About));
         m.push(action("Quit", "application-exit-symbolic", Command::Quit));
         m
     }

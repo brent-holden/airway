@@ -1,5 +1,5 @@
 use airway::cast::{CastEvent, CastManager, discovery, stream::CAST_SINK};
-use airway::{audio_out, config, icons, receiver, tray, video};
+use airway::{audio_out, config, diagnose, help_window, icons, raop_probe, receiver, tray, video};
 
 use anyhow::Result;
 use config::Config;
@@ -45,6 +45,9 @@ struct Controller {
     ui: async_channel::Sender<UiRequest>,
     tray: Option<ksni::Handle<Tray>>,
     cast: CastManager,
+    /// Cast session id -> selected Chromecast ids it plays to (a group
+    /// session covers several).
+    cast_cover: std::collections::HashMap<String, Vec<String>>,
 }
 
 impl Controller {
@@ -118,8 +121,22 @@ impl Controller {
         }
         // Start/stop Cast sessions after routing so the stream is never
         // torn down while audio is still pointed at it.
-        let cast_now: Vec<_> =
+        let selected: Vec<_> =
             casts.into_iter().filter(|c| self.view.targets.contains(&tray::cast_key(&c.id))).collect();
+        let (sessions, unsynced) = discovery::plan(&selected, &self.view.casts);
+        for (dev, covered) in &sessions {
+            if covered.len() > 1 || dev.is_group() {
+                log::info!("casting to group \"{}\" for synced playback on {} speakers", dev.name, covered.len());
+            }
+        }
+        if !unsynced.is_empty() {
+            self.view.audio_error = Some(format!(
+                "Not in sync: {}. Put them in a speaker group in the Google Home app for synced playback",
+                unsynced.join(", ")
+            ));
+        }
+        self.cast_cover = sessions.iter().map(|(d, c)| (d.id.clone(), c.clone())).collect();
+        let cast_now: Vec<_> = sessions.into_iter().map(|(d, _)| d).collect();
         if let Err(e) = self.cast.sync(&cast_now).await {
             log::error!("chromecast: {e:#}");
             self.view.audio_error = Some(format!("Chromecast: {e:#}"));
@@ -133,9 +150,10 @@ impl Controller {
             CastEvent::Playing { .. } => {}
             CastEvent::Ended { id, name, reason } => {
                 self.cast.ended(&id);
-                let key = tray::cast_key(&id);
-                if self.view.targets.contains(&key) {
-                    let t: Vec<String> = self.view.targets.iter().filter(|k| **k != key).cloned().collect();
+                let covered = self.cast_cover.remove(&id).unwrap_or_else(|| vec![id.clone()]);
+                let keys: Vec<String> = covered.iter().map(|c| tray::cast_key(c)).collect();
+                if self.view.targets.iter().any(|k| keys.contains(k)) {
+                    let t: Vec<String> = self.view.targets.iter().filter(|k| !keys.contains(k)).cloned().collect();
                     self.set_targets(t).await;
                 }
                 if let Some(r) = reason {
@@ -160,9 +178,52 @@ impl Controller {
                 if let Some(i) = t.iter().position(|n| *n == node) {
                     t.remove(i);
                 } else {
+                    // Ask AirPlay speakers first: PipeWire gives no feedback
+                    // when a speaker refuses it.
+                    if let Some(dev) = self.view.devices.iter().find(|d| d.node == node).cloned() {
+                        if let Some(ip) = dev.ip {
+                            let access = raop_probe::probe(ip, dev.port).await;
+                            match raop_probe::advice(&dev.label, &dev.model, &access) {
+                                Some(adv) => {
+                                    log::warn!("{adv}");
+                                    self.view.refused.insert(node.clone(), adv);
+                                    self.refresh_issues().await;
+                                    self.view.audio_error =
+                                        Some(format!("{} refused AirPlay. See \"Show details…\"", dev.label));
+                                    return true;
+                                }
+                                None => {
+                                    if self.view.refused.remove(&node).is_some() {
+                                        self.refresh_issues().await;
+                                    }
+                                }
+                            }
+                        }
+                    }
                     t.push(node);
                 }
                 self.set_targets(t).await;
+            }
+            Command::FixFirewall => {
+                self.view.fixing_firewall = true;
+                self.push_view().await;
+                match diagnose::fix_firewall().await {
+                    Ok(out) => log::info!("firewall updated:\n{}", out.trim()),
+                    Err(e) => {
+                        log::warn!("firewall fix: {e:#}");
+                        self.view.audio_error = Some(format!("Firewall not changed: {e:#}"));
+                    }
+                }
+                self.view.fixing_firewall = false;
+                self.refresh_issues().await;
+            }
+            Command::ShowHelp => {
+                let text = self.help_text();
+                let can_fix = self.view.issues.iter().any(|i| i.fix == diagnose::Fix::Firewall);
+                let _ = self.ui.send(UiRequest::ShowHelp { text, can_fix }).await;
+            }
+            Command::About => {
+                let _ = self.ui.send(UiRequest::ShowAbout).await;
             }
             Command::StopSharing => self.set_targets(vec![]).await,
             Command::ToggleReceiver => {
@@ -173,6 +234,7 @@ impl Controller {
                 }
                 self.cfg.receiver_enabled = self.receiver.is_some();
                 self.cfg.save();
+                self.refresh_issues().await;
             }
             Command::DisconnectClient => {
                 if let Some(r) = &self.receiver {
@@ -202,6 +264,7 @@ impl Controller {
                 self.view.autostart = autostart_path().exists();
             }
             Command::Refresh => {
+                self.probe_airplay().await;
                 let _ = audio_out::ensure_discovery().await;
                 self.refresh_devices().await;
                 if let Ok(c) = discovery::discover().await {
@@ -216,6 +279,79 @@ impl Controller {
             Command::Quit => return false,
         }
         true
+    }
+
+    /// Re-run firewall/routing diagnosis and fold in refused AirPlay speakers.
+    async fn refresh_issues(&mut self) {
+        let inp = diagnose::Inputs {
+            receiver_on: self.receiver.is_some(),
+            airplay: self.view.devices.iter().filter_map(|d| Some((d.label.clone(), d.ip?))).collect(),
+            cast: self.view.casts.iter().map(|d| (d.name.clone(), d.addr)).collect(),
+        };
+        let mut issues = diagnose::firewall_issues(&inp).await;
+        if let Some((dev, _)) = diagnose::lan().await {
+            issues.extend(diagnose::route_issues(&dev, &inp.airplay).await);
+        }
+        if !self.view.refused.is_empty() {
+            let mut advice: Vec<&String> = self.view.refused.values().collect();
+            advice.sort();
+            let n = advice.len();
+            issues.push(diagnose::Issue {
+                title: if n == 1 {
+                    "1 AirPlay speaker refuses this computer".into()
+                } else {
+                    format!("{n} AirPlay speakers refuse this computer")
+                },
+                detail: format!(
+                    "Apple devices only accept AirPlay from senders their access setting allows. Change it on \
+                     each device, then pick the speaker again:\n\n{}",
+                    advice.iter().map(|a| format!("• {a}")).collect::<Vec<_>>().join("\n\n")
+                ),
+                fix: diagnose::Fix::None,
+            });
+        }
+        if issues != self.view.issues {
+            for i in &issues {
+                log::warn!("setup needed: {}", i.title);
+            }
+        }
+        self.view.issues = issues;
+    }
+
+    /// Check every AirPlay speaker's access (handshake only, nothing plays).
+    async fn probe_airplay(&mut self) {
+        let checks = self.view.devices.iter().filter_map(|d| {
+            let d = d.clone();
+            let ip = d.ip?;
+            Some(tokio::spawn(async move {
+                let a = raop_probe::probe(ip, d.port).await;
+                (d.node.clone(), raop_probe::advice(&d.label, &d.model, &a), matches!(a, raop_probe::Access::Unreachable(_)))
+            }))
+        });
+        let handles: Vec<_> = checks.collect();
+        let mut refused = std::collections::HashMap::new();
+        for h in handles {
+            if let Ok((node, advice, unreachable)) = h.await {
+                // Unreachable speakers are usually just asleep; don't nag.
+                if let (Some(a), false) = (advice, unreachable) {
+                    refused.insert(node, a);
+                }
+            }
+        }
+        self.view.refused = refused;
+        self.refresh_issues().await;
+    }
+
+    fn help_text(&self) -> String {
+        if self.view.issues.is_empty() {
+            return "Everything looks good: no firewall, routing or speaker access problems were found.".into();
+        }
+        self.view
+            .issues
+            .iter()
+            .map(|i| format!("⚠ {}\n\n{}", i.title, i.detail))
+            .collect::<Vec<_>>()
+            .join("\n\n────────────────────\n\n")
     }
 
     fn event(&mut self, e: ReceiverEvent) {
@@ -250,6 +386,7 @@ async fn controller(
         ui: ui.clone(),
         tray: None,
         cast: CastManager::new(cast_tx),
+        cast_cover: Default::default(),
     };
 
     if let Err(e) = audio_out::ensure_discovery().await {
@@ -298,6 +435,7 @@ async fn controller(
     if c.cfg.receiver_enabled {
         c.start_receiver().await;
     }
+    c.probe_airplay().await;
 
     match (Tray { view: c.view.clone(), cmd: cmd_tx.clone() }).spawn().await {
         Ok(h) => c.tray = Some(h),
@@ -307,6 +445,7 @@ async fn controller(
     }
 
     let mut tick = tokio::time::interval(std::time::Duration::from_secs(10));
+    let mut ticks = 0u64;
     let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
     loop {
         tokio::select! {
@@ -318,6 +457,12 @@ async fn controller(
             Some(d) = casts_rx.recv() => c.view.casts = d,
             _ = tick.tick() => {
                 c.refresh_devices().await;
+                ticks += 1;
+                if ticks % 30 == 0 {
+                    c.probe_airplay().await; // every 5 min (also refreshes issues)
+                } else if ticks % 6 == 0 {
+                    c.refresh_issues().await; // every minute
+                }
                 // A receiver we were sending to vanished from the network.
                 let before = c.view.targets.len();
                 let devices = c.view.devices.clone();
@@ -427,6 +572,13 @@ fn main() -> Result<()> {
                             w.close();
                         }
                     }
+                    UiRequest::ShowHelp { text, can_fix } => {
+                        let tx = cmd_tx.clone();
+                        help_window::show(&app, &text, can_fix, move || {
+                            let _ = tx.send(Command::FixFirewall);
+                        });
+                    }
+                    UiRequest::ShowAbout => help_window::about(&app),
                     UiRequest::Quit => break,
                 }
             }

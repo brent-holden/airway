@@ -15,7 +15,7 @@ ICONS="$HOME/.local/share/icons/hicolor/scalable"
 
 if [ "${1:-}" = "--uninstall" ]; then
     pkill -x airway || true
-    rm -f "$BIN" "$APPS/$APP_ID.desktop" "$ICONS/apps/$APP_ID.svg" "$HOME/.config/autostart/$APP_ID.desktop"
+    rm -f "$BIN" "$HOME/.local/bin/airway-firewall" "$APPS/$APP_ID.desktop" "$ICONS/apps/$APP_ID.svg" "$HOME/.config/autostart/$APP_ID.desktop"
     rm -f "$ICONS"/status/airway-*-symbolic.svg
     scripts/airway-firewall disable || true
     echo "Removed. Config/identity kept in ~/.config/airway and ~/.local/share/airway."
@@ -24,6 +24,7 @@ fi
 
 cargo build --release
 install -Dm755 target/release/airway "$BIN"
+install -Dm755 scripts/airway-firewall "$HOME/.local/bin/airway-firewall"
 install -Dm644 "data/$APP_ID.desktop" "$APPS/$APP_ID.desktop"
 install -Dm644 "data/$APP_ID.svg" "$ICONS/apps/$APP_ID.svg"
 for f in data/icons/*.svg; do install -Dm644 "$f" "$ICONS/status/$(basename "$f")"; done

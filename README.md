@@ -12,14 +12,14 @@ Written in Rust. The receiver is a from-scratch implementation of the AirPlay mi
 
 ## Install
 
-**Fedora, prebuilt (recommended):** grab the RPM from the [latest release](https://github.com/brent-holden/airway/releases/latest):
+**Fedora, prebuilt (recommended):** grab the RPM from the [latest release](https://github.com/brent-holden/airway/releases/latest). It depends on [RPM Fusion](https://rpmfusion.org/Configuration) for H.264 decoding (see below), so enable that first:
 
 ```sh
+sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
 sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.1.0/airway-0.1.0-1.fc45.x86_64.rpm
-airway-firewall enable          # open the ports for your local network (uses sudo)
 ```
 
-For mirroring you also need a High-profile H.264 decoder (see below). Each release also has the source RPM, which you can rebuild for other Fedora versions with `rpmbuild --rebuild` or `mock --rebuild`.
+Airway checks your firewall on startup. If something is blocked, the tray menu says so and offers **Fix firewall…**. Each release also has the source RPM, which you can rebuild for other Fedora versions with `rpmbuild --rebuild` or `mock --rebuild`.
 
 **RPM from source:**
 
@@ -55,13 +55,31 @@ sudo dnf swap libva-intel-media-driver intel-media-driver --allowerasing   # Int
 sudo dnf install libavcodec-freeworld gstreamer1-plugin-libav              # software fallback (avdec_h264)
 ```
 
-AMD GPUs need `mesa-va-drivers-freeworld` instead of the Intel driver. Airway prefers decoders in this order: `vah264dec`, `vaapih264dec`, `nvh264dec`, `avdec_h264`, then `openh264dec`. The log shows which one it picked (`video decoder: …`).
+The RPM requires `libavcodec-freeworld` (or RPM Fusion's `ffmpeg-libs`) and `gstreamer1-plugin-libav`, which gives `avdec_h264`. GPU decoding is optional but lighter. AMD GPUs need `mesa-va-drivers-freeworld` instead of the Intel driver. Airway prefers decoders in this order: `vah264dec`, `vaapih264dec`, `nvh264dec`, `avdec_h264`, then `openh264dec`. The log shows which one it picked (`video decoder: …`).
+
+## AirPlay speakers say "not allowed"
+
+Apple TVs, HomePods and Macs only accept AirPlay from senders their access setting allows, and the defaults exclude a Linux machine. They answer `403 Forbidden`. Airway checks each speaker (a handshake only, nothing plays), marks refusing ones "(not allowed)" in the menu, and **Show details…** says what to change:
+
+- **Apple TV:** Settings → AirPlay and HomeKit → Allow Access → *Everyone* or *Anyone on the Same Network*.
+- **HomePod:** Home app → Home Settings → Speakers & TV → Allow Speaker & TV Access → *Everyone* or *Anyone on the Same Network*.
+- **Mac:** System Settings → General → AirDrop & Handoff → AirPlay Receiver → *Allow AirPlay for: Anyone on the same network*.
+
+Leave *Require Password* off; PipeWire's AirPlay sender doesn't support passwords or device verification.
+
+## Self-diagnosis
+
+Airway checks for the problems that most often make AirPlay and Chromecast "just not work", and lists them at the top of the tray menu:
+
+- **Firewall.** It reads firewalld's zone, services, ports, rich rules and policies (no root needed) and works out whether each port it needs is reachable from the right addresses. **Fix firewall…** runs `airway-firewall enable` through the standard password prompt (pkexec). **Show details…** explains each problem and gives the manual commands.
+- **VPN routes.** It flags speakers that the kernel would reach through a VPN tunnel (e.g. a Tailscale subnet route covering your speakers' VLAN) instead of the LAN.
+- **Speaker access.** It flags AirPlay devices that refuse this computer (see above).
 
 ## Using it
 
 Tray menu:
 
-- **Send audio to**: tick one or more AirPlay or Chromecast destinations. Ticking several creates a PipeWire combine-sink. *This computer* puts audio back where it was. Expect latency of about 2 s to AirPlay and 3–5 s to Chromecast; both protocols buffer by design, so this suits music better than video. If someone else starts casting to a Chromecast you're using, Airway drops it and notes why in the menu.
+- **Send audio to**: tick one or more AirPlay or Chromecast destinations. If the Chromecasts you tick make up a whole speaker group from the Google Home app, Airway casts to the group, because only Google's multi-room playback keeps several Chromecasts in sync. Other combinations play independently and may drift; the menu suggests making a group. Ticking several creates a PipeWire combine-sink. *This computer* puts audio back where it was. Expect latency of about 2 s to AirPlay and 3–5 s to Chromecast; both protocols buffer by design, so this suits music better than video. If someone else starts casting to a Chromecast you're using, Airway drops it and notes why in the menu.
 - **AirPlay receiver**: toggles the receiver. While an iPad is mirroring, a window opens:
   - double-click or <kbd>F11</kbd> toggles fullscreen
   - <kbd>Esc</kbd> leaves fullscreen
@@ -104,14 +122,14 @@ Video is rendered with `gtk4paintablesink` (GL when available) in a GTK4 window.
 
 | port | use |
 |---|---|
-| 7000/tcp | RTSP control |
-| 7100/tcp | mirror video |
-| 6000–6001/udp | audio |
-| 7011/udp | timing |
+| 7000/tcp | receiver: RTSP control |
+| 7100/tcp | receiver: mirror video |
+| 7011–7013/udp | receiver: timing, audio data, audio control |
 | 8090/tcp | Chromecast audio stream (fetched by the Cast device) |
+| 6001–6020/udp | AirPlay speakers' timing/resend replies to PipeWire's AirPlay sender |
 | 5353/udp | mDNS |
 
-`airway-firewall enable` (also run by `install.sh`) uses two firewalld services, `airway` and `airway-cast`. It allows the receiver ports **only from your current LAN's IPv4 subnet and IPv6 prefixes**, in the zone of your default-route interface. The Chromecast stream port is allowed from private address ranges, because Cast devices often sit on another VLAN of the home network; Airway itself only serves the stream to devices it's casting to. Run `airway-firewall status` to inspect the rules and `airway-firewall disable` to remove them. If you move networks, re-run `enable`.
+`airway-firewall enable` (also run by `install.sh` and the tray's **Fix firewall…**) uses two firewalld services, `airway` (receiver) and `airway-speakers`. It allows the receiver ports **only from your current LAN's IPv4 subnet and IPv6 prefixes**, in the zone of your default-route interface. The speaker ports are allowed from private address ranges, because speakers often sit on another VLAN of the home network; Airway itself only serves the Chromecast stream to devices it's casting to. Run `airway-firewall status` to inspect the rules and `airway-firewall disable` to remove them. If you move networks, re-run `enable`.
 
 On machines whose firewall rejects high ports by default, which includes managed builds where the stock Fedora Workstation 1025–65535 rule was removed, the iPad will *list* the receiver but fail to connect until those ports are open.
 
@@ -122,6 +140,8 @@ cargo test                                        # crypto, pairing, FairPlay sh
 cargo run --example fake_ipad -- 127.0.0.1 10     # end-to-end against a running Airway
 cargo run --example route_test -- <sinkA> <sinkB> # audio routing using two local sinks
 cargo run --example cast_test -- "Living Room speaker" 15  # live Cast session to a named device
+cargo run --example airplay_probe                  # which AirPlay speakers accept this computer
+cargo run --example multizone -- "Group name"      # members of a Cast speaker group
 ```
 
 `fake_ipad` acts like an iPad. It runs the RTSP, pairing and FairPlay handshake, does SETUP, then streams encrypted H.264 test video and AAC audio, and answers timing requests. Its one shortcut: there's no Apple FairPlay *sender* outside Apple devices, so it derives the expected session key with the same FairPlay code rather than producing a genuine Apple `ekey`.

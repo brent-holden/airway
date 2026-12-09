@@ -42,17 +42,19 @@ Requires:       gstreamer1-plugins-good
 Requires:       gstreamer1-plugins-bad-free
 Requires:       gstreamer1-plugin-gtk4
 Requires:       iproute
+# "Fix firewall…" in the tray runs airway-firewall through pkexec
+Requires:       polkit
 Requires:       xdg-utils
 Requires:       firewalld-filesystem
 Requires(post): firewalld-filesystem
 
+# H.264 High profile decoding (iOS mirrors in High profile). Fedora's own
+# decoders are Baseline-only, so this needs RPM Fusion: libavcodec-freeworld
+# (or RPM Fusion's full ffmpeg-libs) gives GStreamer's avdec_h264.
+Requires:       gstreamer1-plugin-libav
+Requires:       (libavcodec-freeworld or ffmpeg-libs)
 Recommends:     gnome-shell-extension-appindicator
 Recommends:     firewalld
-# H.264 decoders. iOS mirrors in High profile, which needs avdec_h264 or a
-# VA-API driver with H.264 (both from RPM Fusion on Fedora); OpenH264 is a
-# Baseline-only fallback.
-Recommends:     gstreamer1-plugin-libav
-Recommends:     gstreamer1-plugin-openh264
 
 Provides:       bundled(playfair)
 Provides:       bundled(uxplay-fairplay)
@@ -65,10 +67,10 @@ Airway is a tray app for Linux desktops that:
 - plays to several speakers at once, mixing AirPlay and Chromecast,
 - acts as an AirPlay screen-mirroring receiver for iPad and iPhone.
 
-Mirroring needs an H.264 decoder that supports the High profile. On Fedora
-that means RPM Fusion's intel-media-driver (or mesa-va-drivers-freeworld) or
-libavcodec-freeworld with gstreamer1-plugin-libav. Run "airway-firewall
-enable" to open the receiver's ports for your local network.
+This package requires RPM Fusion (free) for H.264 High profile decoding
+(libavcodec-freeworld). For GPU decoding also install intel-media-driver or
+mesa-va-drivers-freeworld from RPM Fusion. Airway checks the firewall and
+offers to open its ports for your local network ("airway-firewall enable").
 
 %prep
 %autosetup -n %{name}-%{version} -a1
@@ -90,7 +92,7 @@ for f in data/icons/*.svg; do
     install -Dpm0644 "$f" %{buildroot}%{_datadir}/icons/hicolor/scalable/status/$(basename "$f")
 done
 install -Dpm0644 data/firewalld/airway.xml %{buildroot}%{_prefix}/lib/firewalld/services/airway.xml
-install -Dpm0644 data/firewalld/airway-cast.xml %{buildroot}%{_prefix}/lib/firewalld/services/airway-cast.xml
+install -Dpm0644 data/firewalld/airway-speakers.xml %{buildroot}%{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %check
 %cargo_test
@@ -110,8 +112,9 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{app_id}.meta
 %{_datadir}/icons/hicolor/scalable/apps/%{app_id}.svg
 %{_datadir}/icons/hicolor/scalable/status/airway-*-symbolic.svg
 %{_prefix}/lib/firewalld/services/airway.xml
-%{_prefix}/lib/firewalld/services/airway-cast.xml
+%{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %changelog
 * Tue Dec 08 2026 Airway contributors - 0.1.0-1
 - Initial package: AirPlay + Chromecast audio sending, AirPlay mirroring receiver
+- Self-diagnosis of firewall, VPN routing and AirPlay speaker access

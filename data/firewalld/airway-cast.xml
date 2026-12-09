@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<service>
-  <short>Airway Chromecast stream</short>
-  <description>HTTP audio stream that Chromecast devices fetch from Airway (8090/tcp). Airway only serves it to devices it is casting to, at a random URL.</description>
-  <port protocol="tcp" port="8090"/>
-</service>

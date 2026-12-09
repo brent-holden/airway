@@ -3,7 +3,7 @@
 //!
 //! Fixed ports (so the firewall can be opened narrowly):
 //!   TCP 7000  RTSP control         TCP 7100  mirror video stream
-//!   UDP 6000  audio data           UDP 6001  audio control
+//!   UDP 7012  audio data           UDP 7013  audio control
 //!   UDP 7011  timing (NTP-style)
 
 pub mod audio;
@@ -25,8 +25,8 @@ use tokio::task::JoinHandle;
 
 pub const RTSP_PORT: u16 = 7000;
 pub const MIRROR_PORT: u16 = 7100;
-pub const AUDIO_DATA_PORT: u16 = 6000;
-pub const AUDIO_CTRL_PORT: u16 = 6001;
+pub const AUDIO_DATA_PORT: u16 = 7012;
+pub const AUDIO_CTRL_PORT: u16 = 7013;
 pub const TIMING_PORT: u16 = 7011;
 
 /// Status notifications for the tray/controller.
@@ -45,6 +45,9 @@ pub enum UiRequest {
         reply: oneshot::Sender<Option<gstreamer_app::AppSrc>>,
     },
     CloseVideo,
+    /// Show the "setup needed" window.
+    ShowHelp { text: String, can_fix: bool },
+    ShowAbout,
     /// Controller finished shutting down; quit the GTK app.
     Quit,
 }

@@ -13,6 +13,32 @@ pub const COMBINE_SINK: &str = "airway_multiroom";
 pub struct AirPlaySink {
     pub node: String,
     pub label: String,
+    pub ip: Option<std::net::IpAddr>,
+    pub port: u16,
+    pub model: String,
+}
+
+/// RAOP details per sink node name, from the module arguments PipeWire's
+/// raop-discover used to create each sink.
+async fn raop_details() -> std::collections::HashMap<String, (std::net::IpAddr, u16, String)> {
+    let mut out = std::collections::HashMap::new();
+    let Ok(text) = pactl(&["list", "modules"]).await else { return out };
+    for line in text.lines() {
+        let Some(arg) = line.trim().strip_prefix("Argument: ") else { continue };
+        if !arg.contains("raop.ip") {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(arg) else { continue };
+        let (Some(ip), Some(port), Some(host)) =
+            (v["raop.ip"].as_str(), v["raop.port"].as_u64(), v["raop.hostname"].as_str())
+        else {
+            continue;
+        };
+        let Ok(addr) = ip.parse() else { continue };
+        let model = v["device.model"].as_str().unwrap_or("").to_string();
+        out.insert(format!("raop_sink.{host}.{ip}.{port}"), (addr, port as u16, model));
+    }
+    out
 }
 
 async fn run(cmd: &str, args: &[&str]) -> Result<String> {
@@ -60,6 +86,7 @@ async fn sinks() -> Result<Vec<(String, String)>> {
 /// AirPlay receivers on the network, excluding ourselves.
 pub async fn list(own_receiver_name: &str) -> Result<Vec<AirPlaySink>> {
     let mut found: Vec<AirPlaySink> = vec![];
+    let details = raop_details().await;
     for (node, label) in sinks().await? {
         if !node.starts_with("raop_sink.") || label == own_receiver_name {
             continue;
@@ -68,11 +95,20 @@ pub async fn list(own_receiver_name: &str) -> Result<Vec<AirPlaySink>> {
         let is_v6 = node.matches(':').count() > 1;
         if let Some(existing) = found.iter_mut().find(|s| s.label == label) {
             if !is_v6 && existing.node.matches(':').count() > 1 {
+                if let Some((ip, port, model)) = details.get(&node) {
+                    existing.ip = Some(*ip);
+                    existing.port = *port;
+                    existing.model = model.clone();
+                }
                 existing.node = node;
             }
             continue;
         }
-        found.push(AirPlaySink { node, label });
+        let (ip, port, model) = match details.get(&node) {
+            Some((ip, port, model)) => (Some(*ip), *port, model.clone()),
+            None => (None, 0, String::new()),
+        };
+        found.push(AirPlaySink { node, label, ip, port, model });
     }
     found.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
     Ok(found)
