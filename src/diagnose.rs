@@ -335,6 +335,21 @@ pub async fn firewall_issues(inp: &Inputs) -> Vec<Issue> {
     let fix = fix_hint();
     let fix = fix.as_str();
 
+    // Discovery: speakers and TVs answer mDNS (Bonjour) queries on UDP 5353.
+    // Blocked, nothing ever shows up in the menu.
+    let sample = gw.unwrap_or(IpAddr::from([192, 168, 0, 1]));
+    if !fw.allows(Proto::Udp, 5353, sample) {
+        issues.push(Issue {
+            title: "Firewall blocks finding speakers and TVs".into(),
+            detail: format!(
+                "Airway finds AirPlay speakers, Apple TVs and Chromecasts with Bonjour (mDNS): they answer on UDP port \
+                 5353, which your firewall (zone \"{}\") rejects. That's why no devices show up in the menu.\n\n{fix}",
+                fw.zone
+            ),
+            fix: Fix::Firewall,
+        });
+    }
+
     if inp.receiver_on {
         // Any LAN address will do as the sample source; use the gateway.
         let src = gw.unwrap_or(IpAddr::from([192, 168, 0, 1]));
@@ -481,8 +496,8 @@ pub async fn firewall_kind() -> FirewallKind {
 /// a device has streamed from this computer (proof the ports are open).
 fn ufw_issues(inp: &Inputs) -> Vec<Issue> {
     let FirewallKind::Ufw { enabled } = detect_ufw() else { return vec![] };
-    let needed = inp.receiver_on || !inp.video.is_empty() || !inp.cast.is_empty();
-    if enabled == Some(false) || inp.verified || !needed {
+    // Always needed: finding devices at all depends on mDNS getting through.
+    if enabled == Some(false) || inp.verified {
         return vec![];
     }
     let why = match enabled {
@@ -492,13 +507,47 @@ fn ufw_issues(inp: &Inputs) -> Vec<Issue> {
     vec![Issue {
         title: "The firewall (ufw) may block Airway".into(),
         detail: format!(
-            "{why} If it blocks Airway's ports, Apple TVs and Chromecasts can't fetch the stream from this computer \
-             (mirroring and Chromecast audio fail), and iPads can't connect to the receiver.\n\n{}\n\n\
+            "{why} If it blocks Airway's ports, speakers and TVs don't show up at all (their Bonjour replies are \
+             blocked), Apple TVs and Chromecasts can't fetch the stream from this computer, and iPads can't \
+             connect to the receiver.\n\n{}\n\n\
              This warning goes away once an Apple TV or Chromecast has streamed from this computer.",
             fix_hint()
         ),
         fix: Fix::FirewallMaybe,
     }]
+}
+
+/// Whether Avahi (Bonjour), which Airway uses to find devices, is running.
+pub async fn avahi_running() -> bool {
+    let Ok(conn) = zbus::Connection::system().await else { return false };
+    let Ok(dbus) = zbus::fdo::DBusProxy::new(&conn).await else { return false };
+    let Ok(name) = zbus::names::BusName::try_from("org.freedesktop.Avahi") else { return false };
+    dbus.name_has_owner(name).await.unwrap_or(false)
+}
+
+/// Why no devices might show up, after a while with an empty menu.
+pub fn nothing_found_issue(avahi: bool, firewall_suspect: bool) -> Issue {
+    if !avahi {
+        return Issue {
+            title: "Bonjour (Avahi) isn't running".into(),
+            detail: "Airway finds speakers and TVs through Avahi, which isn't running on this computer, so nothing \
+                     can show up. Start it with:\n    sudo systemctl enable --now avahi-daemon"
+                .into(),
+            fix: Fix::None,
+        };
+    }
+    let mut causes = vec![];
+    if firewall_suspect {
+        causes.push(format!("· The firewall may block the devices' Bonjour replies (UDP port 5353). {}", fix_hint()));
+    }
+    causes.push("· This computer may be on a different network from them, such as a guest Wi-Fi or a separate VLAN without mDNS forwarding.".into());
+    causes.push("· The Wi-Fi may keep devices apart (\"client isolation\", common on guest and office networks).".into());
+    causes.push("· A VPN may be routing local traffic away from your network.".into());
+    Issue {
+        title: "No speakers or TVs found".into(),
+        detail: format!("Airway hasn't found any AirPlay or Chromecast devices. Possible causes:\n\n{}", causes.join("\n\n")),
+        fix: if firewall_suspect { Fix::FirewallMaybe } else { Fix::None },
+    }
 }
 
 /// Can we fix the firewall from here with a password prompt?

@@ -50,7 +50,8 @@ SVC_RECEIVER='<?xml version="1.0" encoding="utf-8"?>
 SVC_SPEAKERS='<?xml version="1.0" encoding="utf-8"?>
 <service>
   <short>Airway speakers</short>
-  <description>Connections from devices Airway streams to: Chromecast audio (8090/tcp), Apple TV screen mirroring (8091/tcp, 7014/udp), and AirPlay timing replies to PipeWire'"'"'s RAOP sender (6001-6020/udp).</description>
+  <description>Connections from devices Airway finds and streams to: Bonjour/mDNS replies (5353/udp), Chromecast audio (8090/tcp), Apple TV screen mirroring (8091/tcp, 7014/udp), and AirPlay timing replies to PipeWire'"'"'s RAOP sender (6001-6020/udp).</description>
+  <port protocol="udp" port="5353"/>
   <port protocol="tcp" port="8090-8091"/>
   <port protocol="udp" port="7014"/>
   <port protocol="udp" port="6001-6020"/>
@@ -168,6 +169,7 @@ ufw_enable() {
         ufw_add "$n" 7011:7013 udp
     done
     for n in $SPEAKER_SOURCES4 $nets6; do
+        ufw_add "$n" 5353 udp
         ufw_add "$n" 8090:8091 tcp
         ufw_add "$n" 7014 udp
         ufw_add "$n" 6001:6020 udp

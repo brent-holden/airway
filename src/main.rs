@@ -124,6 +124,9 @@ fn set_autostart(on: bool) -> Result<()> {
 }
 
 struct Controller {
+    /// When Airway started (discovery gets a little time before an empty
+    /// menu counts as a problem).
+    started: std::time::Instant,
     cfg: Config,
     view: View,
     receiver: Option<Receiver>,
@@ -920,6 +923,16 @@ impl Controller {
         if let Some((dev, _)) = diagnose::lan().await {
             issues.extend(diagnose::route_issues(&dev, &inp.airplay).await);
         }
+        // Nothing found after giving discovery time: say why it might be
+        // (unless the firewall's mDNS block is already reported).
+        let avahi = diagnose::avahi_running().await;
+        let discovery_blocked = issues.iter().any(|i| i.title.starts_with("Firewall blocks finding"));
+        let nothing = self.view.devices.is_empty() && self.view.casts.is_empty();
+        if !avahi || (nothing && !discovery_blocked && self.started.elapsed() > std::time::Duration::from_secs(25)) {
+            let suspect = !matches!(diagnose::firewall_kind().await, diagnose::FirewallKind::Firewalld | diagnose::FirewallKind::Ufw { enabled: Some(false) });
+            let already = issues.iter().any(|i| i.fix == diagnose::Fix::FirewallMaybe);
+            issues.push(diagnose::nothing_found_issue(avahi, suspect && !already));
+        }
         // 🔒 = needs a code (unpaired Apple TV, or an AirPlay password);
         // those aren't problems, so they stay out of the warning list.
         let tvs: Vec<(String, bool)> = self
@@ -1054,6 +1067,7 @@ async fn controller(
     let (cast_tx, mut cast_rx) = mpsc::unbounded_channel();
     migrate_autostart();
     let mut c = Controller {
+        started: std::time::Instant::now(),
         view: View {
             receiver_name: cfg.receiver_name.clone(),
             fullscreen: cfg.fullscreen,
@@ -1176,7 +1190,7 @@ async fn controller(
                 ticks += 1;
                 if ticks % 30 == 0 {
                     c.probe_airplay().await; // every 5 min (also refreshes issues)
-                } else if ticks % 6 == 0 {
+                } else if ticks % 6 == 0 || ticks == 3 {
                     c.refresh_issues().await; // every minute
                 }
                 // A receiver we were sending to vanished from the network.

@@ -16,16 +16,17 @@ The Flatpak works on any distribution and brings its own video codecs, so there'
 
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak install --user https://github.com/brent-holden/airway/releases/download/v0.5.1/airway-0.5.1.flatpak
+wget https://github.com/brent-holden/airway/releases/download/v0.6.0/airway-0.6.0.flatpak
+flatpak install --user airway-0.6.0.flatpak
 ```
 
-To update, install the new release's `.flatpak` the same way.
+Flatpak can't install a bundle straight from a URL, so it's downloaded first. To update, do the same with the new release.
 
 ### Fedora RPM
 
 ```sh
 sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
-sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.5.1/airway-0.5.1-1.fc45.x86_64.rpm
+sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.6.0/airway-0.6.0-1.fc45.x86_64.rpm
 ```
 
 The first line enables [RPM Fusion](https://rpmfusion.org/Configuration), which screen mirroring needs for its video codecs. Audio works without it.
@@ -71,6 +72,7 @@ Airway checks for common problems itself and lists them at the top of the tray m
 | problem | what to do |
 |---|---|
 | 🛑 *Firewall blocks…* | Click **❗ Fix firewall…**. Re-run it if you move to another network. |
+| No speakers or TVs show up | Usually the firewall blocking Bonjour (mDNS); the top of the menu says if so, and **❗ Fix firewall…** opens it. Otherwise, check that this computer is on the same network as your devices (not a guest Wi-Fi). |
 | ⚠️ *The firewall (ufw) may block Airway* (Ubuntu) | Airway can't read ufw's rules. If you've turned ufw on, click **❗ Fix firewall…**. The warning clears once a TV or Chromecast has streamed from your computer. |
 | An Apple device says *403 Forbidden* | Apple devices on version 27 only accept paired senders. Apple TVs work once paired (click them); HomePods and Macs on 27 aren't supported yet. On older versions, set *Allow Access* to *Anyone on the Same Network*. |
 | An iPad's mirrored screen is garbled | The RPM needs RPM Fusion's H.264 decoder: `sudo dnf install libavcodec-freeworld`. |

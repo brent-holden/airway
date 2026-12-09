@@ -1,7 +1,7 @@
 %global app_id io.github.brent_holden.Airway
 
 Name:           airway
-Version:        0.5.1
+Version:        0.6.0
 Release:        1%{?dist}
 Summary:        AirPlay and Chromecast for your Linux desktop
 
@@ -23,6 +23,7 @@ BuildRequires:  pkgconfig(openssl)
 BuildRequires:  pkgconfig(gstreamer-1.0) >= 1.24
 BuildRequires:  pkgconfig(gstreamer-base-1.0)
 BuildRequires:  pkgconfig(gstreamer-app-1.0)
+BuildRequires:  pkgconfig(gstreamer-video-1.0)
 BuildRequires:  pkgconfig(gtk4) >= 4.14
 BuildRequires:  desktop-file-utils
 BuildRequires:  libappstream-glib
@@ -39,6 +40,8 @@ Requires:       gstreamer1-plugins-base
 Requires:       gstreamer1-plugins-good
 Requires:       gstreamer1-plugins-bad-free
 Requires:       gstreamer1-plugin-gtk4
+# pipewiresrc: screen capture for mirroring to an Apple TV
+Requires:       pipewire-gstreamer
 Requires:       iproute
 # pw-cli hosts the RAOP sink for password-protected AirPlay speakers
 Requires:       pipewire-utils
@@ -136,6 +139,13 @@ fi
 %{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %changelog
+* Wed Dec 09 2026 Brent Holden - 0.6.0-1
+- Detect a firewall that blocks finding devices (mDNS, UDP 5353), and
+  open it with "Fix firewall" (firewalld and ufw)
+- Explain an empty device list: Avahi not running, firewall, a
+  different network or Wi-Fi client isolation
+- Require pipewire-gstreamer (screen capture for Apple TV mirroring)
+
 * Wed Dec 09 2026 Brent Holden - 0.5.1-1
 - Destinations are one alphabetical list by default; grouping by type is
   still a setting
