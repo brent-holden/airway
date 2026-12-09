@@ -70,6 +70,34 @@ pub async fn ensure_discovery() -> Result<()> {
     Ok(())
 }
 
+/// Makes PipeWire look for AirPlay devices again. Its discovery module asks
+/// once and then backs off (up to an hour between queries), so devices it
+/// missed, e.g. while the firewall blocked mDNS, can stay missing.
+///
+/// - `restart`: reload the module if it was loaded through pipewire-pulse
+///   (by Airway). This drops its AirPlay sinks for a moment, so only use it
+///   when there are none.
+/// - Always: browse for AirPlay services ourselves. That makes Avahi send
+///   fresh queries, and it hands the answers to PipeWire's browser too.
+pub async fn rediscover(restart: bool) {
+    if restart {
+        let mods = pactl(&["list", "short", "modules"]).await.unwrap_or_default();
+        for line in mods.lines() {
+            let mut cols = line.split_whitespace();
+            let (Some(id), Some("module-raop-discover")) = (cols.next(), cols.next()) else { continue };
+            // (Loaded by PipeWire's own config, it's listed as
+            // libpipewire-module-raop-discover and can't be unloaded here.)
+            if pactl(&["unload-module", id]).await.is_ok() {
+                let _ = pactl(&["load-module", "module-raop-discover"]).await;
+                log::info!("restarted AirPlay discovery");
+            }
+        }
+    }
+    for kind in ["_raop._tcp", "_airplay._tcp"] {
+        let _ = crate::avahi::browse(kind, std::time::Duration::from_secs(3)).await;
+    }
+}
+
 /// Every audio sink as (node name, description). Uses pactl's text output
 /// (its JSON mode mangles non-ASCII names) over the PulseAudio socket, which
 /// also works from a Flatpak sandbox.

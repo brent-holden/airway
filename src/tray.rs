@@ -346,10 +346,10 @@ impl ksni::Tray for Tray {
                         "dialog-password-symbolic",
                         Command::ReceiverPin,
                     ),
-                    check("Group speakers by type", v.group_destinations, Command::ToggleGrouping),
+                    check("Group devices by type", v.group_destinations, Command::ToggleGrouping),
                     check("Remember audio destination", v.restore_audio, Command::ToggleRestoreAudio),
                     check("Start Airway at login", v.autostart, Command::ToggleAutostart),
-                    action("Refresh speakers", "view-refresh-symbolic", Command::Refresh),
+                    action("Refresh devices", "view-refresh-symbolic", Command::Refresh),
                 ],
                 ..Default::default()
             }

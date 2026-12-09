@@ -127,6 +127,10 @@ struct Controller {
     /// When Airway started (discovery gets a little time before an empty
     /// menu counts as a problem).
     started: std::time::Instant,
+    /// The last issue check found a firewall problem.
+    fw_was_blocked: bool,
+    /// How often AirPlay discovery was nudged while finding nothing.
+    rediscovered: u32,
     cfg: Config,
     view: View,
     receiver: Option<Receiver>,
@@ -590,6 +594,7 @@ impl Controller {
             Command::Refresh => {
                 self.probe_airplay().await;
                 let _ = audio_out::ensure_discovery().await;
+                audio_out::rediscover(self.view.devices.is_empty()).await;
                 self.refresh_devices().await;
                 if let Ok(c) = discovery::discover().await {
                     self.view.casts = c;
@@ -923,6 +928,14 @@ impl Controller {
         if let Some((dev, _)) = diagnose::lan().await {
             issues.extend(diagnose::route_issues(&dev, &inp.airplay).await);
         }
+        // The firewall just went from blocking to open: devices missed while
+        // it blocked mDNS won't show up until something asks again.
+        let fw_blocked = issues.iter().any(|i| i.fix.is_firewall());
+        if self.fw_was_blocked && !fw_blocked {
+            log::info!("firewall opened; looking for AirPlay devices again");
+            audio_out::rediscover(self.view.devices.is_empty()).await;
+        }
+        self.fw_was_blocked = fw_blocked;
         // Nothing found after giving discovery time: say why it might be
         // (unless the firewall's mDNS block is already reported).
         let avahi = diagnose::avahi_running().await;
@@ -1068,6 +1081,8 @@ async fn controller(
     migrate_autostart();
     let mut c = Controller {
         started: std::time::Instant::now(),
+        fw_was_blocked: false,
+        rediscovered: 0,
         view: View {
             receiver_name: cfg.receiver_name.clone(),
             fullscreen: cfg.fullscreen,
@@ -1190,7 +1205,24 @@ async fn controller(
                 ticks += 1;
                 if ticks % 30 == 0 {
                     c.probe_airplay().await; // every 5 min (also refreshes issues)
-                } else if ticks % 6 == 0 || ticks == 3 {
+                }
+                // Look for AirPlay devices again every 30 s (Chromecasts are
+                // re-discovered every 20 s in the background). PipeWire's own
+                // discovery asks once and then backs off for up to an hour, so
+                // devices it missed (e.g. while the firewall blocked mDNS)
+                // would otherwise stay missing. Restarting its module is only
+                // done while there are no AirPlay devices at all, and less
+                // often after the first ten minutes.
+                if ticks % 3 == 0 {
+                    let none = c.view.devices.is_empty();
+                    let restart = none && (c.rediscovered < 20 || ticks % 60 == 0);
+                    if restart {
+                        c.rediscovered += 1;
+                    }
+                    audio_out::rediscover(restart).await;
+                    c.refresh_devices().await;
+                }
+                if ticks % 30 != 0 && (ticks % 6 == 0 || ticks == 3) {
                     c.refresh_issues().await; // every minute
                 }
                 // A receiver we were sending to vanished from the network.

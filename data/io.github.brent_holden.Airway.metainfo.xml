@@ -35,6 +35,9 @@
   </keywords>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.6.1" date="2026-12-09">
+      <description><p>AirPlay devices show up on their own: Airway looks for them again every 30 seconds and right after the firewall is opened.</p></description>
+    </release>
     <release version="0.6.0" date="2026-12-09">
       <description><p>Detects a firewall that stops Airway finding speakers and TVs, and opens it with Fix firewall; explains an empty device list.</p></description>
     </release>

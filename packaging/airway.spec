@@ -1,7 +1,7 @@
 %global app_id io.github.brent_holden.Airway
 
 Name:           airway
-Version:        0.6.0
+Version:        0.6.1
 Release:        1%{?dist}
 Summary:        AirPlay and Chromecast for your Linux desktop
 
@@ -139,6 +139,11 @@ fi
 %{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %changelog
+* Wed Dec 09 2026 Brent Holden - 0.6.1-1
+- Look for AirPlay devices again every 30 seconds, and right after the
+  firewall is opened (PipeWire's discovery backs off for up to an hour)
+- "Refresh devices" and "Group devices by type" in Settings
+
 * Wed Dec 09 2026 Brent Holden - 0.6.0-1
 - Detect a firewall that blocks finding devices (mDNS, UDP 5353), and
   open it with "Fix firewall" (firewalld and ufw)
