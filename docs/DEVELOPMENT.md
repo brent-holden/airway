@@ -1,0 +1,68 @@
+# Developing Airway
+
+Building, packaging, how Airway works inside, and how to test it. For using Airway, see the [README](../README.md).
+
+## Building and installing
+
+| method | command |
+|---|---|
+| Per-user install from a checkout (opens the firewall for your LAN) | `scripts/install.sh` (`--no-firewall`, `--uninstall`) |
+| SRPM and RPM in a clean mock chroot | `packaging/build-rpm.sh` (output in `dist/`; `--local` uses plain `rpmbuild`) |
+| Flatpak bundle | `packaging/build-flatpak.sh` |
+| Rebuild the release SRPM for another Fedora version | `mock --rebuild airway-*.src.rpm` |
+
+- **Build dependencies:** `cargo`, `gcc`, `openssl-devel`, `gstreamer1-devel`, `gstreamer1-plugins-base-devel`, `gtk4-devel`. Packaging also needs `rpm-build`, `mock`, `cargo-rpm-macros` and `cargo-vendor-filterer`.
+- **Runtime dependencies:** PipeWire with `pipewire-pulseaudio` and `pactl`, `avahi`, `gstreamer1-plugin-gtk4`, an AAC decoder (`fdkaacdec` or `avdec_aac`), and an H.264 High-profile decoder (see [Video codecs](REFERENCE.md#video-codecs)).
+
+## How it works
+
+**Audio to AirPlay speakers.** PipeWire's `module-raop-discover` creates a sink for every AirPlay receiver. Airway lists them with `pw-dump` and routes audio with `pactl`: it sets the default sink, moves running streams over, and loads `module-combine-sink` for multi-room. Speakers with a password get their own sink, a `pw-cli` process that loads PipeWire's AirPlay module with `raop.password`.
+
+**Apple TVs** (`src/airplay_video/`):
+
+- **Pairing:** HomeKit-style (SRP-6a, Ed25519, X25519, ChaCha20-Poly1305), compatible with [pyatv](https://github.com/postlund/pyatv). Whether a TV needs its password as the pairing code comes from status flag `0x80` in its `/info`.
+- **Audio:** AirPlay 2 realtime audio. Each TV gets a PipeWire null sink, whose monitor is streamed as ChaCha20-encrypted RTP.
+- **Screen mirroring:** the screen or window is captured through the xdg-desktop-portal ScreenCast API, encoded to H.264 and AAC, and served as live HLS on port 8091. The TV is told to play it with the AirPlay 2 "play queue" flow that modern tvOS needs (a remote-control stream plus `/command` with `insertPlayQueueItem`), following [pyatv PR #2846](https://github.com/postlund/pyatv/pull/2846).
+- **Window sharing:** GNOME sends a shared window inside a display-sized frame, with the window's rectangle as crop metadata. With fractional scaling that rectangle is at the monitor scale while the frame is drawn at the next whole scale, so Airway corrects it (by `ceil(scale) / scale`) and crops with `videocrop`.
+- **Stalls:** Airway never pauses the TV, so if the TV reports *paused* after playback started, Airway asks it to play again.
+- **Require Password:** the TV's Digest challenges are answered with the saved password.
+
+**Chromecast** (`src/cast/`). Devices are found via `_googlecast._tcp`. Audio goes to a PipeWire null sink (`airway_cast`), which GStreamer encodes to MP3. The stream is served over HTTP on port 8090, at a random URL and only to the devices being cast to. A Cast v2 session (protobuf over TLS, port 8009) launches Google's Default Media Receiver and loads the stream.
+
+- **Sync:** for speakers that aren't a Google Home group, each one reports its playback position every 2 s, and Airway skips MP3 frames in the feeds of speakers that are ahead.
+- **VPN routes:** Cast sockets are bound to the interface the device was found on, so a VPN route covering the device's subnet can't break the connection.
+
+**Receiver** (`src/receiver/`):
+
+| file | role |
+|---|---|
+| `mdns.rs` | advertises `_airplay._tcp` and `_raop._tcp` through Avahi |
+| `rtsp.rs` | `/info`, `/pair-setup`, `/pair-verify`, `/fp-setup`, `SETUP`, `TEARDOWN`, volume, etc.; RFC 2617 Digest for senders that use a password instead of the PIN |
+| `pairing.rs` | legacy pairing: persistent Ed25519 identity, X25519 exchange, AES-CTR-wrapped signatures |
+| `pin_pairing.rs` | receiver PIN: Apple's "AirPlay code" pairing (SRP-6a 2048-bit, then an AES-GCM key exchange) |
+| `fairplay.rs` | FFI to the vendored FairPlay SAP code, which unwraps the session AES key |
+| `mirror.rs` | the 128-byte-framed, AES-CTR-encrypted video stream; converts AVCC to Annex-B H.264 for GStreamer |
+| `audio.rs` | RTP audio with AES-CBC payloads (AAC-ELD while mirroring, ALAC or AAC for audio-only) |
+| `ntp.rs` | the timing requests iOS expects during a session |
+
+Video is rendered with `gtk4paintablesink` (GL when available) in a GTK4 window.
+
+## Testing
+
+```sh
+cargo test                                         # crypto, pairing, FairPlay shapes, H.264 framing
+cargo run --example fake_ipad -- 127.0.0.1 10      # end-to-end against a running Airway
+cargo run --example fake_ipad -- 127.0.0.1 10 1234 # ... with a receiver PIN
+cargo run --example route_test -- <sinkA> <sinkB>  # audio routing using two local sinks
+cargo run --example cast_test -- "Living Room speaker" 15  # live Cast session to a named device
+cargo run --example multizone -- "Group name"      # members of a Cast speaker group
+cargo run --example airplay_probe                  # which AirPlay speakers accept this computer
+cargo run --example airplay_password_test          # password-protected AirPlay against a stand-in receiver
+cargo run --example password_flag_probe            # which AirPlay devices have "Require Password" on
+cargo run --example mirror_hls_test                # the screen-mirroring stream (test pattern) decodes over HTTP
+cargo run --example mirror_keepalive_test          # a kept-alive connection can't outlive a mirroring session
+cargo run --example window_capture_test            # frames GNOME delivers for a picked screen or window
+cargo run --example window_mirror_test             # the real mirroring pipeline on a picked window, no TV
+```
+
+`fake_ipad` acts like an iPad: it runs the RTSP, pairing and FairPlay handshake, does SETUP, streams encrypted H.264 test video and AAC audio, and answers timing requests. Its one shortcut: there's no FairPlay *sender* outside Apple devices, so it derives the expected session key with the same FairPlay code instead of producing a genuine Apple `ekey`.

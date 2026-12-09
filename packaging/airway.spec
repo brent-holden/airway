@@ -125,7 +125,7 @@ fi
 
 %files
 %license LICENSE LICENSE.dependencies cargo-vendor.txt
-%doc README.md
+%doc README.md docs
 %{_bindir}/airway
 %{_bindir}/airway-firewall
 %{_datadir}/applications/%{app_id}.desktop
