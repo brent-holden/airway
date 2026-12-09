@@ -24,7 +24,7 @@ pub struct Config {
     /// Local sink to fall back to when sharing stops.
     pub local_sink: Option<String>,
     /// Tray menu: list AirPlay and Chromecast destinations in separate
-    /// sections (true) or as one alphabetical list (false).
+    /// sections (true) or as one alphabetical list (false, the default).
     pub group_destinations: bool,
     /// PIN iPads/iPhones must enter to use the receiver (None = no PIN).
     pub receiver_pin: Option<String>,
@@ -50,7 +50,7 @@ impl Default for Config {
             audio_targets: vec![],
             restore_audio: false,
             local_sink: None,
-            group_destinations: true,
+            group_destinations: false,
             receiver_pin: None,
             firewall_verified: None,
         }

@@ -16,7 +16,7 @@ Airway is written in Rust. The AirPlay receiver is a from-scratch implementation
 
 ```sh
 sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm   # recommended
-sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.5.0/airway-0.5.0-1.fc45.x86_64.rpm
+sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.5.1/airway-0.5.1-1.fc45.x86_64.rpm
 ```
 
 **Enable [RPM Fusion](https://rpmfusion.org/Configuration) first (the first line) if you want screen mirroring.** Airway installs and plays audio without it, but Fedora's own video codecs aren't good enough for mirroring:
@@ -40,7 +40,7 @@ Then, on any distribution:
 
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak install --user https://github.com/brent-holden/airway/releases/download/v0.5.0/airway-0.5.0.flatpak
+flatpak install --user https://github.com/brent-holden/airway/releases/download/v0.5.1/airway-0.5.1.flatpak
 flatpak run io.github.brent_holden.Airway
 ```
 
@@ -120,7 +120,7 @@ While a device is mirroring, a window shows its screen:
 
 ### Settings
 
-Rename the receiver, set the receiver PIN, open mirroring full screen, group destinations by type (or show one alphabetical list), remember the audio destination across restarts, start at login.
+Rename the receiver, set the receiver PIN, open mirroring full screen, group destinations by type (by default they're one alphabetical list), remember the audio destination across restarts, start at login.
 
 ### Password-protected speakers
 

@@ -1,7 +1,7 @@
 %global app_id io.github.brent_holden.Airway
 
 Name:           airway
-Version:        0.5.0
+Version:        0.5.1
 Release:        1%{?dist}
 Summary:        AirPlay and Chromecast for your Linux desktop
 
@@ -136,6 +136,10 @@ fi
 %{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %changelog
+* Wed Dec 09 2026 Brent Holden - 0.5.1-1
+- Destinations are one alphabetical list by default; grouping by type is
+  still a setting
+
 * Wed Dec 09 2026 Brent Holden - 0.5.0-1
 - Firewall: ufw support (Ubuntu, Debian) alongside firewalld, in
   airway-firewall and in Airway's checks; the Flatpak detects which

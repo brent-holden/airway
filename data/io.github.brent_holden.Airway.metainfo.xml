@@ -35,6 +35,9 @@
   </keywords>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.5.1" date="2026-12-09">
+      <description><p>Destinations are one alphabetical list by default; grouping by type is still a setting.</p></description>
+    </release>
     <release version="0.5.0" date="2026-12-09">
       <description><p>Firewall support for Ubuntu and Debian (ufw) alongside firewalld; the Flatpak detects which one the system uses and shows the right command.</p></description>
     </release>
