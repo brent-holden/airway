@@ -404,6 +404,23 @@ impl Controller {
                     }
                 }
             }
+            Command::ReceiverPin => {
+                let _ = self.ui.send(UiRequest::ReceiverPin(self.cfg.receiver_pin.clone())).await;
+            }
+            Command::SetReceiverPin(pin) => {
+                let pin = pin.filter(|p| p.len() >= 4 && p.chars().all(|c| c.is_ascii_digit()));
+                if pin != self.cfg.receiver_pin {
+                    log::info!("receiver PIN {}", if pin.is_some() { "set" } else { "turned off" });
+                    self.cfg.receiver_pin = pin;
+                    self.cfg.save();
+                    self.view.receiver_pin_on = self.cfg.receiver_pin.is_some();
+                    if self.receiver.is_some() {
+                        // Re-advertise (pw=true/false) and apply to new connections.
+                        self.stop_receiver();
+                        self.start_receiver().await;
+                    }
+                }
+            }
             Command::RenameReceiver => {
                 let _ = self.ui.send(UiRequest::RenameReceiver(self.cfg.receiver_name.clone())).await;
             }
@@ -741,6 +758,7 @@ async fn controller(
             fullscreen: cfg.fullscreen,
             restore_audio: cfg.restore_audio,
             group_destinations: cfg.group_destinations,
+            receiver_pin_on: cfg.receiver_pin.is_some(),
             autostart: autostart_path().exists(),
             ..Default::default()
         },
@@ -982,6 +1000,12 @@ fn main() -> Result<()> {
                         let tx = cmd_tx.clone();
                         help_window::password(&app, &label, wrong, move |password| {
                             let _ = tx.send(Command::SetAirPlayPassword { node: node.clone(), password });
+                        });
+                    }
+                    UiRequest::ReceiverPin(current) => {
+                        let tx = cmd_tx.clone();
+                        help_window::receiver_pin(&app, current.as_deref(), move |pin| {
+                            let _ = tx.send(Command::SetReceiverPin(pin));
                         });
                     }
                     UiRequest::RenameReceiver(current) => {

@@ -31,6 +31,9 @@
   </keywords>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.3.0" date="2026-12-09">
+      <description><p>Receiver PIN; experimental screen mirroring and paired audio to Apple TVs.</p></description>
+    </release>
     <release version="0.2.1" date="2026-12-08">
       <description><p>Clearer guidance for AirPlay devices that refuse this computer, including how to use a password.</p></description>
     </release>

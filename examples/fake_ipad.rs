@@ -28,6 +28,8 @@ struct Rtsp {
     r: BufReader<TcpStream>,
     w: TcpStream,
     cseq: u32,
+    extra: Option<String>,
+    last_auth: Option<String>,
 }
 
 impl Rtsp {
@@ -40,6 +42,9 @@ impl Rtsp {
         );
         if let Some(c) = ctype {
             h.push_str(&format!("Content-Type: {c}\r\n"));
+        }
+        if let Some(x) = &self.extra {
+            h.push_str(x);
         }
         h.push_str("\r\n");
         self.w.write_all(h.as_bytes())?;
@@ -56,6 +61,9 @@ impl Rtsp {
             }
             if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
                 len = v.trim().parse()?;
+            }
+            if line.to_ascii_lowercase().starts_with("www-authenticate:") {
+                self.last_auth = Some(line["www-authenticate:".len()..].trim().to_string());
             }
         }
         let mut b = vec![0u8; len];
@@ -83,10 +91,11 @@ fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let host = args.get(1).cloned().unwrap_or("127.0.0.1".into());
     let secs: u64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(10);
+    let pin: Option<String> = args.get(3).cloned();
     gst::init()?;
 
     let sock = TcpStream::connect((host.as_str(), 7000)).context("connect to receiver :7000")?;
-    let mut c = Rtsp { r: BufReader::new(sock.try_clone()?), w: sock, cseq: 0 };
+    let mut c = Rtsp { r: BufReader::new(sock.try_clone()?), w: sock, cseq: 0, extra: None, last_auth: None };
 
     println!("discovery");
     let (s, info) = c.req("GET", "/info", None, &[])?;
@@ -165,7 +174,20 @@ fn main() -> Result<()> {
     d.insert("name".into(), Value::String("Fake iPad".into()));
     d.insert("model".into(), Value::String("iPad16,3".into()));
     d.insert("deviceID".into(), Value::String("AA:BB:CC:DD:EE:FF".into()));
-    let (s, _) = c.req("SETUP", "rtsp://x/1", Some("application/x-apple-binary-plist"), &bplist(d))?;
+    let body = bplist(d);
+    let (mut s, _) = c.req("SETUP", "rtsp://x/1", Some("application/x-apple-binary-plist"), &body)?;
+    if s == 401 {
+        let Some(pin) = &pin else { bail!("the receiver requires a PIN (pass it as the 3rd argument)") };
+        let ch = c.last_auth.clone().context("401 without WWW-Authenticate")?;
+        let auth = airway::raop_probe::authorization(&ch, "SETUP", "rtsp://x/1", pin).context("bad challenge")?;
+        c.extra = Some(format!("Authorization: {auth}\r\n"));
+        s = c.req("SETUP", "rtsp://x/1", Some("application/x-apple-binary-plist"), &body)?.0;
+        c.extra = None;
+        if s == 401 {
+            bail!("the receiver rejected the PIN");
+        }
+        println!("  PIN accepted");
+    }
     assert_eq!(s, 200);
 
     let scid: u64 = 0xDEADBEEF12345678;

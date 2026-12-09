@@ -28,6 +28,8 @@ pub struct Config {
     pub group_destinations: bool,
     /// Remembered screen-sharing choice (portal restore token).
     pub screen_restore_token: Option<String>,
+    /// PIN iPads/iPhones must enter to use the receiver (None = no PIN).
+    pub receiver_pin: Option<String>,
 }
 
 impl Default for Config {
@@ -49,6 +51,7 @@ impl Default for Config {
             local_sink: None,
             group_destinations: true,
             screen_restore_token: None,
+            receiver_pin: None,
         }
     }
 }
@@ -93,6 +96,9 @@ impl Config {
         if let Err(e) = std::fs::write(Self::path(), serde_json::to_string_pretty(self).unwrap()) {
             log::warn!("could not save config: {e}");
         }
+        // It can hold the receiver PIN: readable only by the user.
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(Self::path(), std::fs::Permissions::from_mode(0o600));
     }
 }
 

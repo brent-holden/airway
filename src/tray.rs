@@ -17,6 +17,8 @@ pub enum Command {
     ToggleRestoreAudio,
     ToggleGrouping,
     RenameReceiver,
+    ReceiverPin,
+    SetReceiverPin(Option<String>),
     SetAirPlayPassword { node: String, password: String },
     MirrorTo(String),
     StopMirror,
@@ -58,6 +60,7 @@ pub struct View {
     /// AirPlay nodes that need a code first: unpaired Apple TVs (PIN) or
     /// password-protected speakers.
     pub locked: std::collections::HashSet<String>,
+    pub receiver_pin_on: bool,
     /// Apple TVs that still need pairing for screen mirroring.
     pub unpaired_tvs: std::collections::HashSet<String>,
 }
@@ -315,6 +318,11 @@ impl ksni::Tray for Tray {
                 submenu: vec![
                     check("Open mirror window fullscreen", v.fullscreen, Command::ToggleFullscreen),
                     action("Rename receiver…", "document-edit-symbolic", Command::RenameReceiver),
+                    action(
+                        if v.receiver_pin_on { "Receiver PIN: on (change…)" } else { "Receiver PIN: off (set…)" },
+                        "dialog-password-symbolic",
+                        Command::ReceiverPin,
+                    ),
                     check("Group speakers by type", v.group_destinations, Command::ToggleGrouping),
                     check("Remember audio destination", v.restore_audio, Command::ToggleRestoreAudio),
                     check("Start Airway at login", v.autostart, Command::ToggleAutostart),

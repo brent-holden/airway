@@ -50,6 +50,8 @@ pub enum UiRequest {
     ShowAbout,
     /// Ask for a new receiver name.
     RenameReceiver(String),
+    /// Set/change/turn off the receiver PIN.
+    ReceiverPin(Option<String>),
     /// Ask for the PIN an Apple TV is showing.
     AskPin { node: String, label: String },
     /// Ask for an AirPlay speaker's password.
@@ -67,6 +69,7 @@ pub struct ReceiverSettings {
     pub height: u32,
     pub max_fps: u32,
     pub latency_ms: u64,
+    pub pin: Option<String>,
 }
 
 impl From<&Config> for ReceiverSettings {
@@ -77,6 +80,7 @@ impl From<&Config> for ReceiverSettings {
             height: c.height,
             max_fps: c.max_fps,
             latency_ms: c.latency_ms,
+            pin: c.receiver_pin.clone().filter(|p| !p.is_empty()),
         }
     }
 }
@@ -96,6 +100,8 @@ pub struct Shared {
     pub ui: async_channel::Sender<UiRequest>,
     /// The connection currently streaming; a new client kicks the old one.
     pub active: Mutex<Option<(u64, oneshot::Sender<()>)>>,
+    /// Current digest-auth nonce (receiver PIN).
+    pub nonce: Mutex<Option<String>>,
     /// Flipped to true when the receiver is stopped; every connection exits.
     pub shutdown: tokio::sync::watch::Sender<bool>,
 }
@@ -177,8 +183,8 @@ impl Receiver {
             .with_context(|| format!("binding TCP {MIRROR_PORT}"))?;
 
         let shared = Arc::new(Shared {
-            txt_airplay: mdns::txt_wire(&mdns::airplay_txt(&device_id, &pk)),
-            txt_raop: mdns::txt_wire(&mdns::raop_txt(&pk)),
+            txt_airplay: mdns::txt_wire(&mdns::airplay_txt(&device_id, &pk, settings.pin.is_some())),
+            txt_raop: mdns::txt_wire(&mdns::raop_txt(&pk, settings.pin.is_some())),
             settings: settings.clone(),
             identity,
             device_id,
@@ -189,10 +195,11 @@ impl Receiver {
             events,
             ui,
             active: Mutex::new(None),
+            nonce: Mutex::new(None),
             shutdown: tokio::sync::watch::channel(false).0,
         });
 
-        let mut adv = mdns::Advertisement::start(&settings.name, &mac, &pk, RTSP_PORT).await?;
+        let mut adv = mdns::Advertisement::start(&settings.name, &mac, &pk, RTSP_PORT, settings.pin.is_some()).await?;
         let ev = shared.events.clone();
         let adv_task = tokio::spawn(async move {
             let msg = adv.failed().await;

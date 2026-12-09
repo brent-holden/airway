@@ -116,6 +116,8 @@ struct Session {
     audio: Option<JoinHandle<()>>,
     streaming: bool,
     kill_rx: Option<oneshot::Receiver<()>>,
+    /// Passed the receiver PIN check.
+    authenticated: bool,
 }
 
 impl Session {
@@ -319,6 +321,29 @@ impl Session {
             root.get("ekey").and_then(Value::as_data),
             root.get("eiv").and_then(Value::as_data),
         ) {
+            // Receiver PIN: RFC 2617 digest challenge on the first SETUP.
+            if let Some(pin) = self.shared.settings.pin.clone() {
+                if !self.authenticated {
+                    let nonce = self.shared.nonce.lock().unwrap().clone();
+                    let ok = match (req.header("authorization"), nonce) {
+                        (Some(auth), Some(n)) => digest_ok(&req.method, auth, &pin, &n),
+                        _ => false,
+                    };
+                    if !ok {
+                        if req.header("authorization").is_some() {
+                            log::warn!("wrong receiver PIN from {}", self.peer.ip().to_canonical());
+                        }
+                        let mut b = [0u8; 16];
+                        openssl::rand::rand_bytes(&mut b)?;
+                        let n: String = b.iter().map(|x| format!("{x:02x}")).collect();
+                        *self.shared.nonce.lock().unwrap() = Some(n.clone());
+                        return Ok(Response::status(401, "Unauthorized")
+                            .header("WWW-Authenticate", format!("Digest realm=\"raop\", nonce=\"{n}\"")));
+                    }
+                    self.authenticated = true;
+                    *self.shared.nonce.lock().unwrap() = None;
+                }
+            }
             // SETUP 1: session keys + timing.
             let name = root.get("name").and_then(Value::as_string).unwrap_or("iPad").to_string();
             let model = root.get("model").and_then(Value::as_string).unwrap_or("?");
@@ -422,6 +447,38 @@ impl Session {
     }
 }
 
+/// RFC 2617 digest check (with or without qop), as AirPlay senders do it.
+pub fn digest_ok(method: &str, auth: &str, password: &str, nonce: &str) -> bool {
+    use openssl::hash::{MessageDigest, hash};
+    let md5 = |s: String| -> String {
+        hash(MessageDigest::md5(), s.as_bytes()).map(|d| d.iter().map(|b| format!("{b:02x}")).collect()).unwrap_or_default()
+    };
+    let param = |k: &str| -> Option<String> {
+        let i = auth.find(&format!("{k}="))? + k.len() + 1;
+        let rest = &auth[i..];
+        Some(if let Some(r) = rest.strip_prefix('"') {
+            r.split('"').next()?.to_string()
+        } else {
+            rest.split(|c: char| c == ',' || c.is_whitespace()).next()?.to_string()
+        })
+    };
+    let (Some(user), Some(realm), Some(n), Some(uri), Some(resp)) =
+        (param("username"), param("realm"), param("nonce"), param("uri"), param("response"))
+    else {
+        return false;
+    };
+    if n != nonce {
+        return false;
+    }
+    let ha1 = md5(format!("{user}:{realm}:{password}"));
+    let ha2 = md5(format!("{method}:{uri}"));
+    let expect = match (param("qop"), param("nc"), param("cnonce")) {
+        (Some(qop), Some(nc), Some(cnonce)) => md5(format!("{ha1}:{n}:{nc}:{cnonce}:{qop}:{ha2}")),
+        _ => md5(format!("{ha1}:{n}:{ha2}")),
+    };
+    expect.eq_ignore_ascii_case(&resp)
+}
+
 pub fn db_to_linear(db: f64) -> f64 {
     if db <= -144.0 { 0.0 } else { 10f64.powf(db.clamp(-144.0, 0.0) / 20.0) }
 }
@@ -469,6 +526,7 @@ pub async fn serve(shared: Arc<Shared>, sock: TcpStream, peer: SocketAddr, id: u
         audio: None,
         streaming: false,
         kill_rx: None,
+        authenticated: false,
     };
     loop {
         let kill = async {
@@ -503,5 +561,19 @@ pub async fn serve(shared: Arc<Shared>, sock: TcpStream, peer: SocketAddr, id: u
         shared.release(id);
         log::info!("client disconnected");
         let _ = shared.events.send(ReceiverEvent::ClientDisconnected);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn digest_rfc2617_example() {
+        // RFC 2617 section 3.5 example
+        let auth = "Digest username=\"Mufasa\", realm=\"testrealm@host.com\", nonce=\"dcd98b7102dd2f0e8b11d0f600bfb0c093\", \
+                    uri=\"/dir/index.html\", qop=auth, nc=00000001, cnonce=\"0a4f113b\", \
+                    response=\"6629fae49393a05397450978507c4ef1\", opaque=\"5ccc069c403ebaf9f0171e9517f40e41\"";
+        assert!(super::digest_ok("GET", auth, "Circle Of Life", "dcd98b7102dd2f0e8b11d0f600bfb0c093"));
+        assert!(!super::digest_ok("GET", auth, "wrong", "dcd98b7102dd2f0e8b11d0f600bfb0c093"));
+        assert!(!super::digest_ok("GET", auth, "Circle Of Life", "othernonce"));
     }
 }

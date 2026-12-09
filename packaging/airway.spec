@@ -1,7 +1,7 @@
 %global app_id io.github.airway.Airway
 
 Name:           airway
-Version:        0.2.1
+Version:        0.3.0
 Release:        1%{?dist}
 Summary:        AirPlay/Chromecast audio sender and AirPlay mirroring receiver
 
@@ -115,6 +115,11 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{app_id}.meta
 %{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %changelog
+* Wed Dec 09 2026 Brent Holden - 0.3.0-1
+- Receiver PIN (Settings → Receiver PIN)
+- Experimental: screen mirroring and paired audio to Apple TVs
+- Menu: 🔒 when a PIN/password is needed, ⚠️ for other problems
+
 * Tue Dec 08 2026 Brent Holden - 0.2.1-1
 - Explain that a password can't bypass "people sharing this Home" and how to use one instead
 

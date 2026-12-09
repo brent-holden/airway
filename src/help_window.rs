@@ -277,3 +277,86 @@ pub fn pin(app: &gtk::Application, label: &str, on_ok: impl Fn(String) + 'static
     window.present();
     entry.grab_focus();
 }
+
+/// Receiver PIN settings: require a PIN and choose it.
+pub fn receiver_pin(app: &gtk::Application, current: Option<&str>, on_save: impl Fn(Option<String>) + 'static) {
+    let window = gtk::Window::builder()
+        .application(app)
+        .title("AirPlay receiver PIN")
+        .default_width(420)
+        .resizable(false)
+        .build();
+    let vbox = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(12)
+        .margin_top(18)
+        .margin_bottom(18)
+        .margin_start(18)
+        .margin_end(18)
+        .build();
+    let row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(12).build();
+    let lbl = gtk::Label::builder().label("Require a PIN to mirror to this computer").hexpand(true).xalign(0.0).build();
+    let switch = gtk::Switch::builder().active(current.is_some()).valign(gtk::Align::Center).build();
+    row.append(&lbl);
+    row.append(&switch);
+    let hint = gtk::Label::builder()
+        .label("iPads and iPhones will ask for this PIN when you pick this computer under Screen Mirroring. They remember it, so it's usually asked once.")
+        .wrap(true)
+        .xalign(0.0)
+        .build();
+    hint.add_css_class("dim-label");
+    let entry = gtk::Entry::builder()
+        .text(current.unwrap_or(""))
+        .placeholder_text("4–8 digits")
+        .max_length(8)
+        .input_purpose(gtk::InputPurpose::Digits)
+        .activates_default(true)
+        .sensitive(current.is_some())
+        .build();
+    entry.add_css_class("title-2");
+    let error = gtk::Label::builder().xalign(0.0).build();
+    error.add_css_class("error");
+    let e = entry.clone();
+    switch.connect_active_notify(move |s| {
+        e.set_sensitive(s.is_active());
+        if s.is_active() {
+            e.grab_focus();
+        }
+    });
+    let buttons = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).halign(gtk::Align::End).build();
+    let cancel = gtk::Button::with_label("Cancel");
+    let save = gtk::Button::with_label("Save");
+    save.add_css_class("suggested-action");
+    buttons.append(&cancel);
+    buttons.append(&save);
+    vbox.append(&row);
+    vbox.append(&hint);
+    vbox.append(&entry);
+    vbox.append(&error);
+    vbox.append(&buttons);
+    window.set_child(Some(&vbox));
+    window.set_default_widget(Some(&save));
+    let w = window.downgrade();
+    cancel.connect_clicked(move |_| {
+        if let Some(w) = w.upgrade() {
+            w.close();
+        }
+    });
+    let (w, e, sw, err) = (window.downgrade(), entry.clone(), switch.clone(), error.clone());
+    save.connect_clicked(move |_| {
+        if !sw.is_active() {
+            on_save(None);
+        } else {
+            let pin = e.text().to_string();
+            if pin.len() < 4 || !pin.chars().all(|c| c.is_ascii_digit()) {
+                err.set_label("Use 4 to 8 digits.");
+                return;
+            }
+            on_save(Some(pin));
+        }
+        if let Some(w) = w.upgrade() {
+            w.close();
+        }
+    });
+    window.present();
+}

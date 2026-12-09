@@ -14,7 +14,8 @@ pub struct Advertisement {
 }
 
 /// TXT records for `_airplay._tcp`; also returned verbatim from GET /info.
-pub fn airplay_txt(device_id: &str, pk_hex: &str) -> Vec<(String, String)> {
+pub fn airplay_txt(device_id: &str, pk_hex: &str, pin: bool) -> Vec<(String, String)> {
+    let pw = if pin { "true" } else { "false" };
     [
         ("deviceid", device_id),
         ("features", FEATURES),
@@ -22,7 +23,7 @@ pub fn airplay_txt(device_id: &str, pk_hex: &str) -> Vec<(String, String)> {
         ("model", MODEL),
         ("pk", pk_hex),
         ("pi", PI),
-        ("pw", "false"),
+        ("pw", pw),
         ("srcvers", SRCVERS),
         ("vv", "2"),
     ]
@@ -31,7 +32,10 @@ pub fn airplay_txt(device_id: &str, pk_hex: &str) -> Vec<(String, String)> {
     .collect()
 }
 
-pub fn raop_txt(pk_hex: &str) -> Vec<(String, String)> {
+pub fn raop_txt(pk_hex: &str, pin: bool) -> Vec<(String, String)> {
+    let pw = if pin { "true" } else { "false" };
+    // sf bit 7 (0x80) = password required
+    let sf = if pin { "0x84" } else { "0x4" };
     [
         ("ch", "2"),
         ("cn", "0,1,2,3"),
@@ -42,8 +46,8 @@ pub fn raop_txt(pk_hex: &str) -> Vec<(String, String)> {
         ("am", MODEL),
         ("md", "0,1,2"),
         ("rhd", "5.6.0.0"),
-        ("pw", "false"),
-        ("sf", "0x4"),
+        ("pw", pw),
+        ("sf", sf),
         ("sr", "44100"),
         ("ss", "16"),
         ("sv", "false"),
@@ -70,12 +74,12 @@ pub fn txt_wire(txt: &[(String, String)]) -> Vec<u8> {
 }
 
 impl Advertisement {
-    pub async fn start(name: &str, mac: &[u8; 6], pk_hex: &str, port: u16) -> Result<Self> {
+    pub async fn start(name: &str, mac: &[u8; 6], pk_hex: &str, port: u16, pin: bool) -> Result<Self> {
         let device_id = mac.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":");
         let raop_name = format!("{}@{name}", mac.iter().map(|b| format!("{b:02X}")).collect::<String>());
         let published = crate::avahi::publish(&[
-            (name, "_airplay._tcp", port, airplay_txt(&device_id, pk_hex)),
-            (&raop_name, "_raop._tcp", port, raop_txt(pk_hex)),
+            (name, "_airplay._tcp", port, airplay_txt(&device_id, pk_hex, pin)),
+            (&raop_name, "_raop._tcp", port, raop_txt(pk_hex, pin)),
         ])
         .await?;
         log::info!("advertising \"{name}\" via Avahi on port {port}");

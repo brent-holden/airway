@@ -16,7 +16,7 @@ Written in Rust. The receiver is a from-scratch implementation of the AirPlay mi
 
 ```sh
 sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
-sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.2.1/airway-0.2.1-1.fc45.x86_64.rpm
+sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.3.0/airway-0.3.0-1.fc45.x86_64.rpm
 ```
 
 Airway checks your firewall on startup. If something is blocked, the tray menu says so and offers **Fix firewall…**. Each release also has the source RPM, which you can rebuild for other Fedora versions with `rpmbuild --rebuild` or `mock --rebuild`.
@@ -25,7 +25,7 @@ Airway checks your firewall on startup. If something is blocked, the tray menu s
 
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak install --user https://github.com/brent-holden/airway/releases/download/v0.2.1/airway-0.2.1.flatpak
+flatpak install --user https://github.com/brent-holden/airway/releases/download/v0.3.0/airway-0.3.0.flatpak
 flatpak run io.github.airway.Airway
 ```
 
@@ -35,7 +35,7 @@ In the sandbox Airway uses Avahi and firewalld over D-Bus. It can't change the h
 
 ```sh
 packaging/build-rpm.sh          # builds dist/airway-*.src.rpm and the binary RPM in a clean mock chroot
-sudo dnf install dist/airway-0.2.1-*.x86_64.rpm
+sudo dnf install dist/airway-0.3.0-*.x86_64.rpm
 airway-firewall enable          # open the ports for your local network (uses sudo)
 ```
 
@@ -66,6 +66,19 @@ sudo dnf install libavcodec-freeworld gstreamer1-plugin-libav              # sof
 ```
 
 The RPM requires `libavcodec-freeworld` (or RPM Fusion's `ffmpeg-libs`) and `gstreamer1-plugin-libav`, which gives `avdec_h264`. GPU decoding is optional but lighter. AMD GPUs need `mesa-va-drivers-freeworld` instead of the Intel driver. Airway prefers decoders in this order: `vah264dec`, `vaapih264dec`, `nvh264dec`, `avdec_h264`, then `openh264dec`. The log shows which one it picked (`video decoder: …`).
+
+## Screen mirroring and audio to Apple TVs (experimental)
+
+Apple TVs set to *people sharing this Home* refuse ordinary AirPlay audio from a Linux computer, but accept a **paired** sender. Click a 🔒 Apple TV in **Send audio to** or **Mirror screen to**. The TV shows a 4-digit code, you type it in once, and Airway remembers the pairing (in `~/.config/airway/appletv-pairings.json`, readable only by you).
+
+- **Audio** uses AirPlay 2: Airway creates a PipeWire output for the Apple TV and streams it as encrypted RTP. It works in multi-room like any other speaker.
+- **Mirror screen to** opens GNOME's screen-sharing picker. Your screen (or one window) and your desktop sound go to the TV, with about 2–4 s of delay, as a live HLS stream that the Apple TV plays. Click the TV again to stop.
+
+Pairing is HomeKit-style (SRP-6a, Ed25519, X25519, ChaCha20-Poly1305), compatible with [pyatv](https://github.com/postlund/pyatv). Firewall: Apple TVs fetch the stream on TCP 8091 and send timing on UDP 7014 (`airway-firewall enable` allows both).
+
+## Receiver PIN
+
+**Settings → Receiver PIN** makes iPads and iPhones ask for a PIN (4–8 digits) before they can mirror to this computer. They remember it, so it's usually asked once. Change the PIN or turn it off in the same place; it takes effect immediately. It's checked with RFC 2617 Digest authentication, like AirPlay passwords on Apple TVs.
 
 ## Password-protected AirPlay speakers
 
@@ -142,6 +155,7 @@ Video is rendered with `gtk4paintablesink` (GL when available) in a GTK4 window.
 | 7100/tcp | receiver: mirror video |
 | 7011–7013/udp | receiver: timing, audio data, audio control |
 | 8090/tcp | Chromecast audio stream (fetched by the Cast device) |
+| 8091/tcp, 7014/udp | screen mirroring stream and timing for Apple TVs |
 | 6001–6020/udp | AirPlay speakers' timing/resend replies to PipeWire's AirPlay sender |
 | 5353/udp | mDNS |
 
@@ -159,6 +173,8 @@ cargo run --example cast_test -- "Living Room speaker" 15  # live Cast session t
 cargo run --example airplay_probe                  # which AirPlay speakers accept this computer
 cargo run --example multizone -- "Group name"      # members of a Cast speaker group
 cargo run --example airplay_password_test          # password-protected AirPlay against a stand-in receiver
+cargo run --example mirror_hls_test                # screen-mirroring stream (test pattern) decodes over HTTP
+cargo run --example fake_ipad -- 127.0.0.1 10 1234 # receiver with a PIN
 ```
 
 `fake_ipad` acts like an iPad. It runs the RTSP, pairing and FairPlay handshake, does SETUP, then streams encrypted H.264 test video and AAC audio, and answers timing requests. Its one shortcut: there's no Apple FairPlay *sender* outside Apple devices, so it derives the expected session key with the same FairPlay code rather than producing a genuine Apple `ekey`.
