@@ -1,0 +1,176 @@
+//! Sending desktop audio to AirPlay receivers, through PipeWire's built-in
+//! RAOP support (module-raop-discover creates one sink per receiver). We
+//! route by switching the default sink and moving live streams; for several
+//! receivers at once we load a combine-sink over them.
+
+use anyhow::{Context, Result, bail};
+use serde_json::Value;
+use tokio::process::Command;
+
+pub const COMBINE_SINK: &str = "airway_multiroom";
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AirPlaySink {
+    pub node: String,
+    pub label: String,
+}
+
+async fn run(cmd: &str, args: &[&str]) -> Result<String> {
+    let out = Command::new(cmd)
+        .args(args)
+        .output()
+        .await
+        .with_context(|| format!("running {cmd}"))?;
+    if !out.status.success() {
+        bail!("{cmd} {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+async fn pactl(args: &[&str]) -> Result<String> {
+    run("pactl", args).await
+}
+
+/// Make sure PipeWire is discovering AirPlay receivers.
+pub async fn ensure_discovery() -> Result<()> {
+    let mods = pactl(&["list", "short", "modules"]).await?;
+    if !mods.contains("module-raop-discover") {
+        log::info!("loading module-raop-discover");
+        pactl(&["load-module", "module-raop-discover"]).await?;
+    }
+    Ok(())
+}
+
+/// Every audio sink as (node.name, description).
+async fn sinks() -> Result<Vec<(String, String)>> {
+    let dump: Value = serde_json::from_str(&run("pw-dump", &[]).await?)?;
+    let mut out = vec![];
+    for o in dump.as_array().into_iter().flatten() {
+        let props = &o["info"]["props"];
+        if props["media.class"] != "Audio/Sink" {
+            continue;
+        }
+        let Some(name) = props["node.name"].as_str() else { continue };
+        let desc = props["node.description"].as_str().unwrap_or(name);
+        out.push((name.to_string(), desc.to_string()));
+    }
+    Ok(out)
+}
+
+/// AirPlay receivers on the network, excluding ourselves.
+pub async fn list(own_receiver_name: &str) -> Result<Vec<AirPlaySink>> {
+    let mut found: Vec<AirPlaySink> = vec![];
+    for (node, label) in sinks().await? {
+        if !node.starts_with("raop_sink.") || label == own_receiver_name {
+            continue;
+        }
+        // The same receiver can show up via IPv4 and IPv6; keep one, preferring IPv4.
+        let is_v6 = node.matches(':').count() > 1;
+        if let Some(existing) = found.iter_mut().find(|s| s.label == label) {
+            if !is_v6 && existing.node.matches(':').count() > 1 {
+                existing.node = node;
+            }
+            continue;
+        }
+        found.push(AirPlaySink { node, label });
+    }
+    found.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
+    Ok(found)
+}
+
+pub async fn default_sink() -> Option<String> {
+    pactl(&["get-default-sink"]).await.ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// Sinks Airway routes to (anything that isn't a local output).
+pub fn is_airway_sink(name: &str) -> bool {
+    name.starts_with("raop_sink.") || name == COMBINE_SINK || name == crate::cast::stream::CAST_SINK
+}
+
+/// Waits up to ~3 s for every sink in `names` to exist. PipeWire re-creates
+/// RAOP sinks when a speaker reconnects, so a node can briefly disappear.
+async fn wait_for(names: &[String]) -> Result<()> {
+    for _ in 0..30 {
+        let have = sinks().await?;
+        let missing: Vec<&String> = names.iter().filter(|n| !have.iter().any(|(h, _)| h == *n)).collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    bail!("speaker is no longer available")
+}
+
+/// Point the default sink at `sink` and move every playing stream there.
+async fn route_to(sink: &str) -> Result<()> {
+    pactl(&["set-default-sink", sink]).await?;
+    let inputs = pactl(&["list", "short", "sink-inputs"]).await.unwrap_or_default();
+    for line in inputs.lines() {
+        if let Some(id) = line.split_whitespace().next() {
+            let _ = pactl(&["move-sink-input", id, sink]).await;
+        }
+    }
+    Ok(())
+}
+
+/// Unload every combine-sink we created (including leftovers from a crash).
+async fn unload_combine() {
+    let Ok(mods) = pactl(&["list", "short", "modules"]).await else { return };
+    for line in mods.lines() {
+        if line.contains("module-combine-sink") && line.contains(COMBINE_SINK) {
+            if let Some(id) = line.split_whitespace().next() {
+                let _ = pactl(&["unload-module", id]).await;
+            }
+        }
+    }
+}
+
+/// Route desktop audio to `targets` (AirPlay sink node names), or back to
+/// `local` when empty.
+pub async fn apply(targets: &[String], local: Option<&str>) -> Result<()> {
+    match targets {
+        [] => {
+            let local = match local {
+                Some(l) => l.to_string(),
+                None => sinks()
+                    .await?
+                    .into_iter()
+                    .map(|(n, _)| n)
+                    .find(|n| !is_airway_sink(n))
+                    .context("no local audio output found")?,
+            };
+            route_to(&local).await?;
+            unload_combine().await;
+            log::info!("audio back on {local}");
+        }
+        [one] => {
+            wait_for(targets).await?;
+            route_to(one).await?;
+            unload_combine().await;
+            log::info!("audio → {one}");
+        }
+        many => {
+            wait_for(targets).await?;
+            unload_combine().await;
+            let slaves = format!("slaves={}", many.join(","));
+            pactl(&[
+                "load-module",
+                "module-combine-sink",
+                &format!("sink_name={COMBINE_SINK}"),
+                "sink_properties=device.description=AirPlay-Multiroom",
+                &slaves,
+            ])
+            .await?;
+            // Give PipeWire a moment to publish the new node.
+            for _ in 0..20 {
+                if sinks().await?.iter().any(|(n, _)| n == COMBINE_SINK) {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            route_to(COMBINE_SINK).await?;
+            log::info!("audio → {} outputs", many.len());
+        }
+    }
+    Ok(())
+}

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.airway.Airway</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Airway</name>
+  <summary>Send audio to AirPlay and Chromecast speakers, and mirror an iPad</summary>
+  <description>
+    <p>Airway is a tray app for the Linux desktop that connects it to the speakers and screens around your home.</p>
+    <ul>
+      <li>Send desktop audio to AirPlay speakers, Apple TVs and HomePods</li>
+      <li>Send desktop audio to Chromecast, Google/Nest speakers and speaker groups</li>
+      <li>Play to several speakers at once, mixing AirPlay and Chromecast</li>
+      <li>Act as an AirPlay screen-mirroring receiver for iPad and iPhone</li>
+    </ul>
+  </description>
+  <developer id="io.github.airway">
+    <name>Airway contributors</name>
+  </developer>
+  <url type="homepage">https://github.com/brent-holden/airway</url>
+  <url type="bugtracker">https://github.com/brent-holden/airway/issues</url>
+  <launchable type="desktop-id">io.github.airway.Airway.desktop</launchable>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Network</category>
+  </categories>
+  <keywords>
+    <keyword>AirPlay</keyword>
+    <keyword>Chromecast</keyword>
+    <keyword>mirroring</keyword>
+  </keywords>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-08">
+      <description><p>First release.</p></description>
+    </release>
+  </releases>
+</component>

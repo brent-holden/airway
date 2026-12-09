@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Airway
+GenericName=AirPlay
+Comment=Send audio to AirPlay and Chromecast speakers, and mirror an iPad or iPhone to this computer
+Exec=airway
+Icon=io.github.airway.Airway
+Terminal=false
+Categories=AudioVideo;Audio;Video;
+Keywords=airplay;chromecast;cast;mirroring;ipad;iphone;speaker;raop;
+StartupNotify=false

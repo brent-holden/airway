@@ -1,0 +1,86 @@
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    /// Name shown in the iPad's Screen Mirroring list.
+    pub receiver_name: String,
+    /// Start the receiver when the daemon starts.
+    pub receiver_enabled: bool,
+    /// Display size advertised to the sender (it scales to fit, keeping aspect).
+    pub width: u32,
+    pub height: u32,
+    pub max_fps: u32,
+    /// Open the mirror window fullscreen.
+    pub fullscreen: bool,
+    /// Jitter buffer for the mirrored video and audio, in ms.
+    pub latency_ms: u64,
+    /// AirPlay sinks (PipeWire node names) audio was last shared to.
+    pub audio_targets: Vec<String>,
+    /// Restore audio sharing to `audio_targets` on startup.
+    pub restore_audio: bool,
+    /// Local sink to fall back to when sharing stops.
+    pub local_sink: Option<String>,
+    /// Tray menu: list AirPlay and Chromecast destinations in separate
+    /// sections (true) or as one alphabetical list (false).
+    pub group_destinations: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        let host = std::fs::read_to_string("/etc/hostname")
+            .ok()
+            .map(|h| h.trim().split('.').next().unwrap_or("").to_string())
+            .filter(|h| !h.is_empty() && h != "localhost")
+            .unwrap_or_else(|| "Linux".into());
+        Self {
+            receiver_name: format!("Airway ({host})"),
+            receiver_enabled: true,
+            width: 1920,
+            height: 1080,
+            max_fps: 60,
+            fullscreen: false,
+            latency_ms: 120,
+            audio_targets: vec![],
+            restore_audio: false,
+            local_sink: None,
+            group_destinations: true,
+        }
+    }
+}
+
+pub fn config_dir() -> PathBuf {
+    dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("airway")
+}
+
+pub fn data_dir() -> PathBuf {
+    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("airway")
+}
+
+impl Config {
+    fn path() -> PathBuf {
+        config_dir().join("config.json")
+    }
+
+    pub fn load() -> Self {
+        match std::fs::read_to_string(Self::path()) {
+            Ok(s) => serde_json::from_str(&s).unwrap_or_else(|e| {
+                log::warn!("config parse error ({e}); using defaults");
+                Self::default()
+            }),
+            Err(_) => {
+                let c = Self::default();
+                c.save();
+                c
+            }
+        }
+    }
+
+    pub fn save(&self) {
+        let _ = std::fs::create_dir_all(config_dir());
+        if let Err(e) = std::fs::write(Self::path(), serde_json::to_string_pretty(self).unwrap()) {
+            log::warn!("could not save config: {e}");
+        }
+    }
+}

@@ -1,0 +1,507 @@
+//! RTSP control connection: discovery info, pairing, FairPlay, stream SETUP.
+
+use super::crypto::key16;
+use super::fairplay::FairPlay;
+use super::pairing::PairVerify;
+use super::{
+    AUDIO_CTRL_PORT, AUDIO_DATA_PORT, MIRROR_PORT, ReceiverEvent, Shared, TIMING_PORT, audio,
+    mirror, mdns, ntp,
+};
+use anyhow::{Context, Result, bail};
+use plist::{Dictionary, Value};
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::TcpStream;
+use tokio::sync::{oneshot, watch};
+use tokio::task::JoinHandle;
+
+pub struct Request {
+    pub method: String,
+    pub path: String,
+    pub protocol: String,
+    pub headers: HashMap<String, String>,
+    pub body: Vec<u8>,
+}
+
+impl Request {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers.get(&name.to_ascii_lowercase()).map(String::as_str)
+    }
+}
+
+pub struct Response {
+    status: u16,
+    reason: &'static str,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+    close: bool,
+}
+
+impl Response {
+    fn ok() -> Self {
+        Self { status: 200, reason: "OK", headers: vec![], body: vec![], close: false }
+    }
+    fn status(status: u16, reason: &'static str) -> Self {
+        Self { status, reason, ..Self::ok() }
+    }
+    fn body(mut self, content_type: &str, body: Vec<u8>) -> Self {
+        self.headers.push(("Content-Type".into(), content_type.into()));
+        self.body = body;
+        self
+    }
+    fn header(mut self, k: &str, v: impl Into<String>) -> Self {
+        self.headers.push((k.into(), v.into()));
+        self
+    }
+    fn plist(self, v: Value) -> Self {
+        let mut buf = Vec::new();
+        v.to_writer_binary(&mut buf).expect("plist encode");
+        self.body("application/x-apple-binary-plist", buf)
+    }
+}
+
+pub async fn read_request<R: AsyncBufReadExt + Unpin>(r: &mut R) -> Result<Option<Request>> {
+    let mut line = String::new();
+    // Skip stray blank lines between requests.
+    loop {
+        line.clear();
+        if r.read_line(&mut line).await? == 0 {
+            return Ok(None);
+        }
+        if !line.trim().is_empty() {
+            break;
+        }
+    }
+    let mut parts = line.trim_end().splitn(3, ' ');
+    let method = parts.next().unwrap_or_default().to_string();
+    let path = parts.next().unwrap_or_default().to_string();
+    let protocol = parts.next().unwrap_or("RTSP/1.0").to_string();
+    let mut headers = HashMap::new();
+    loop {
+        line.clear();
+        if r.read_line(&mut line).await? == 0 {
+            bail!("connection closed inside headers");
+        }
+        let l = line.trim_end();
+        if l.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = l.split_once(':') {
+            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+        }
+    }
+    let len: usize = headers.get("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
+    if len > 4 * 1024 * 1024 {
+        bail!("request body too large ({len})");
+    }
+    let mut body = vec![0u8; len];
+    r.read_exact(&mut body).await?;
+    Ok(Some(Request { method, path, protocol, headers, body }))
+}
+
+/// Per-connection session state.
+struct Session {
+    shared: Arc<Shared>,
+    id: u64,
+    peer: SocketAddr,
+    fairplay: FairPlay,
+    pair: PairVerify,
+    aes_key: Option<[u8; 16]>,
+    aes_iv: [u8; 16],
+    volume: watch::Sender<f64>,
+    ntp: Option<JoinHandle<()>>,
+    mirror: Option<JoinHandle<()>>,
+    audio: Option<JoinHandle<()>>,
+    streaming: bool,
+    kill_rx: Option<oneshot::Receiver<()>>,
+}
+
+impl Session {
+    fn stop_mirror(&mut self) {
+        if let Some(t) = self.mirror.take() {
+            t.abort();
+            let _ = self.shared.ui.try_send(super::UiRequest::CloseVideo);
+        }
+    }
+    fn stop_audio(&mut self) {
+        if let Some(t) = self.audio.take() {
+            t.abort();
+        }
+    }
+    fn stop_all(&mut self) {
+        self.stop_mirror();
+        self.stop_audio();
+        if let Some(t) = self.ntp.take() {
+            t.abort();
+        }
+    }
+
+    async fn handle(&mut self, req: &Request) -> Response {
+        match self.dispatch(req).await {
+            Ok(r) => r,
+            Err(e) => {
+                log::warn!("{} {} failed: {e:#}", req.method, req.path);
+                let mut r = Response::status(400, "Bad Request");
+                r.close = true;
+                r
+            }
+        }
+    }
+
+    async fn dispatch(&mut self, req: &Request) -> Result<Response> {
+        let path = req.path.split('?').next().unwrap_or("");
+        let path = path.rsplit_once('/').map(|(_, p)| p).unwrap_or(path);
+        log::debug!("[{}] {} {}", self.id, req.method, req.path);
+        Ok(match (req.method.as_str(), path) {
+            ("GET", "info") => self.info(req)?,
+            ("POST", "pair-setup") => {
+                if req.body.len() != 32 {
+                    bail!("pair-setup: expected 32 bytes");
+                }
+                Response::ok().body("application/octet-stream", self.shared.identity.public().to_vec())
+            }
+            ("POST", "pair-verify") => match req.body.first() {
+                Some(1) => {
+                    let out = self.pair.step1(&self.shared.identity, &req.body)?;
+                    Response::ok().body("application/octet-stream", out)
+                }
+                Some(0) => {
+                    if let Err(e) = self.pair.step2(&req.body) {
+                        log::warn!("pair-verify: {e}");
+                        let mut r = Response::status(470, "Connection Authorization Required");
+                        r.close = true;
+                        return Ok(r);
+                    }
+                    Response::ok().header("Content-Type", "application/octet-stream")
+                }
+                _ => bail!("pair-verify: bad step"),
+            },
+            ("POST", "fp-setup") => {
+                let out = self.fairplay.fp_setup(&req.body)?;
+                Response::ok().body("application/octet-stream", out)
+            }
+            ("OPTIONS", _) => Response::ok().header(
+                "Public",
+                "SETUP, RECORD, PAUSE, FLUSH, TEARDOWN, OPTIONS, GET_PARAMETER, SET_PARAMETER, POST, GET",
+            ),
+            ("SETUP", _) => self.setup(req).await?,
+            ("GET_PARAMETER", _) => {
+                let body = String::from_utf8_lossy(&req.body);
+                if body.contains("volume") {
+                    let db = linear_to_db(*self.volume.borrow());
+                    Response::ok().body("text/parameters", format!("volume: {db:.6}\r\n").into_bytes())
+                } else {
+                    Response::ok()
+                }
+            }
+            ("SET_PARAMETER", _) => {
+                if req.header("content-type") == Some("text/parameters") {
+                    let body = String::from_utf8_lossy(&req.body);
+                    if let Some(v) = body.trim().strip_prefix("volume:") {
+                        if let Ok(db) = v.trim().parse::<f64>() {
+                            let _ = self.volume.send(db_to_linear(db));
+                        }
+                    }
+                }
+                Response::ok()
+            }
+            ("RECORD", _) => {
+                let samples = self.shared.settings.latency_ms * 44100 / 1000;
+                Response::ok()
+                    .header("Audio-Latency", samples.to_string())
+                    .header("Audio-Jack-Status", "connected; type=analog")
+            }
+            ("FLUSH", _) | ("POST", "feedback") | ("POST", "audioMode") | ("POST", "command") => {
+                Response::ok()
+            }
+            ("TEARDOWN", _) => self.teardown(req),
+            (m, p) => {
+                log::debug!("unhandled request {m} {p}");
+                Response::ok()
+            }
+        })
+    }
+
+    fn info(&self, req: &Request) -> Result<Response> {
+        let mut d = Dictionary::new();
+        let mut want_airplay = false;
+        let mut want_raop = false;
+        let is_plist = req
+            .header("content-type")
+            .is_some_and(|c| c.contains("application/x-apple-binary-plist"));
+        if is_plist {
+            if let Ok(v) = Value::from_reader(std::io::Cursor::new(&req.body)) {
+                if let Some(q) = v.as_dictionary().and_then(|d| d.get("qualifier")).and_then(Value::as_array) {
+                    for s in q.iter().filter_map(Value::as_string) {
+                        want_airplay |= s == "txtAirPlay";
+                        want_raop |= s == "txtRAOP";
+                    }
+                }
+            }
+        }
+        if req.header("cseq").is_none() {
+            want_airplay = req.path.contains("txtAirPlay");
+            want_raop = req.path.contains("txtRAOP");
+        }
+        if want_airplay {
+            d.insert("txtAirPlay".into(), Value::Data(self.shared.txt_airplay.clone()));
+        }
+        if want_raop {
+            d.insert("txtRAOP".into(), Value::Data(self.shared.txt_raop.clone()));
+        }
+        if req.header("content-type").is_some() {
+            return Ok(Response::ok().plist(Value::Dictionary(d)));
+        }
+
+        let s = &self.shared.settings;
+        let u = |n: u64| Value::Integer(n.into());
+        let features = u64::from_str_radix("5A7FFEE6", 16).unwrap();
+        d.insert("deviceID".into(), Value::String(self.shared.device_id.clone()));
+        d.insert("macAddress".into(), Value::String(self.shared.device_id.clone()));
+        d.insert("pk".into(), Value::Data(self.shared.identity.public().to_vec()));
+        d.insert("features".into(), u(features));
+        d.insert("name".into(), Value::String(s.name.clone()));
+        d.insert("pi".into(), Value::String(mdns::PI.into()));
+        d.insert("vv".into(), u(2));
+        d.insert("statusFlags".into(), u(68));
+        d.insert("keepAliveLowPower".into(), Value::Boolean(true));
+        d.insert("sourceVersion".into(), Value::String(mdns::SRCVERS.into()));
+        d.insert("keepAliveSendStatsAsBody".into(), Value::Boolean(true));
+        d.insert("model".into(), Value::String(mdns::MODEL.into()));
+        if req.header("cseq").is_none() {
+            return Ok(Response::ok().plist(Value::Dictionary(d)));
+        }
+        d.insert("initialVolume".into(), Value::Real(linear_to_db(*self.volume.borrow())));
+
+        let latency = |t: u64| {
+            let mut l = Dictionary::new();
+            l.insert("type".into(), u(t));
+            l.insert("audioType".into(), Value::String("default".into()));
+            l.insert("inputLatencyMicros".into(), u(0));
+            l.insert("outputLatencyMicros".into(), Value::Boolean(false));
+            Value::Dictionary(l)
+        };
+        d.insert("audioLatencies".into(), Value::Array(vec![latency(100), latency(101)]));
+        let format = |t: u64| {
+            let mut f = Dictionary::new();
+            f.insert("type".into(), u(t));
+            f.insert("audioInputFormats".into(), u(0x3fffffc));
+            f.insert("audioOutputFormats".into(), u(0x3fffffc));
+            Value::Dictionary(f)
+        };
+        d.insert("audioFormats".into(), Value::Array(vec![format(100), format(101)]));
+
+        let mut disp = Dictionary::new();
+        disp.insert("uuid".into(), Value::String("e0ff8a27-6738-3d56-8a16-cc53aacee925".into()));
+        disp.insert("widthPhysical".into(), u(0));
+        disp.insert("heightPhysical".into(), u(0));
+        disp.insert("width".into(), u(s.width as u64));
+        disp.insert("height".into(), u(s.height as u64));
+        disp.insert("widthPixels".into(), u(s.width as u64));
+        disp.insert("heightPixels".into(), u(s.height as u64));
+        disp.insert("rotation".into(), Value::Boolean(false));
+        disp.insert("refreshRate".into(), Value::Real(1.0 / s.max_fps.max(1) as f64));
+        disp.insert("maxFPS".into(), u(s.max_fps as u64));
+        disp.insert("overscanned".into(), Value::Boolean(false));
+        disp.insert("features".into(), u(14));
+        d.insert("displays".into(), Value::Array(vec![Value::Dictionary(disp)]));
+        Ok(Response::ok().plist(Value::Dictionary(d)))
+    }
+
+    async fn setup(&mut self, req: &Request) -> Result<Response> {
+        let root = Value::from_reader(std::io::Cursor::new(&req.body)).context("SETUP plist")?;
+        let root = root.as_dictionary().context("SETUP plist is not a dict")?;
+        let mut res = Dictionary::new();
+
+        if let (Some(ekey), Some(eiv)) = (
+            root.get("ekey").and_then(Value::as_data),
+            root.get("eiv").and_then(Value::as_data),
+        ) {
+            // SETUP 1: session keys + timing.
+            let name = root.get("name").and_then(Value::as_string).unwrap_or("iPad").to_string();
+            let model = root.get("model").and_then(Value::as_string).unwrap_or("?");
+            log::info!("client \"{name}\" ({model}) at {}", self.peer.ip().to_canonical());
+            if eiv.len() != 16 {
+                bail!("eiv must be 16 bytes");
+            }
+            self.aes_iv.copy_from_slice(eiv);
+            let mut key = self.fairplay.decrypt_key(ekey)?;
+            if let Some(secret) = self.pair.secret() {
+                key = key16(&[&key, &secret]);
+            }
+            self.aes_key = Some(key);
+
+            let timing_rport = root.get("timingPort").and_then(Value::as_unsigned_integer).unwrap_or(0);
+            if !self.streaming {
+                let (kill_tx, kill_rx) = oneshot::channel();
+                self.shared.claim(self.id, kill_tx);
+                self.kill_rx = Some(kill_rx);
+                self.streaming = true;
+                let _ = self.shared.events.send(ReceiverEvent::ClientConnected { name });
+            }
+            if let Some(t) = self.ntp.take() {
+                t.abort();
+            }
+            if timing_rport != 0 {
+                let dst = SocketAddr::new(self.peer.ip(), timing_rport as u16);
+                self.ntp = Some(tokio::spawn(ntp::run(self.shared.timing.clone(), dst)));
+            }
+            res.insert("timingPort".into(), Value::Integer((TIMING_PORT as u64).into()));
+            res.insert("eventPort".into(), Value::Integer(0u64.into()));
+        }
+
+        if let Some(streams) = root.get("streams").and_then(Value::as_array) {
+            let key = self.aes_key.context("stream SETUP before key exchange")?;
+            let mut out = Vec::new();
+            for st in streams.iter().filter_map(Value::as_dictionary) {
+                let ty = st.get("type").and_then(Value::as_unsigned_integer).unwrap_or(0);
+                let mut r = Dictionary::new();
+                match ty {
+                    110 => {
+                        let scid = st
+                            .get("streamConnectionID")
+                            .and_then(|v| v.as_unsigned_integer().or(v.as_signed_integer().map(|i| i as u64)))
+                            .context("streamConnectionID")?;
+                        self.stop_mirror();
+                        let title = format!("{} — AirPlay", self.shared.settings.name);
+                        self.mirror = Some(tokio::spawn(mirror::run(self.shared.clone(), key, scid, title)));
+                        r.insert("type".into(), Value::Integer(110u64.into()));
+                        r.insert("dataPort".into(), Value::Integer((MIRROR_PORT as u64).into()));
+                    }
+                    96 => {
+                        let ct = st.get("ct").and_then(Value::as_unsigned_integer).unwrap_or(8) as u8;
+                        let spf = st.get("spf").and_then(Value::as_unsigned_integer).unwrap_or(0);
+                        log::info!("audio stream: ct={ct} spf={spf}");
+                        self.stop_audio();
+                        self.audio = Some(tokio::spawn(audio::run(
+                            self.shared.clone(),
+                            key,
+                            self.aes_iv,
+                            ct,
+                            self.volume.subscribe(),
+                        )));
+                        r.insert("type".into(), Value::Integer(96u64.into()));
+                        r.insert("dataPort".into(), Value::Integer((AUDIO_DATA_PORT as u64).into()));
+                        r.insert("controlPort".into(), Value::Integer((AUDIO_CTRL_PORT as u64).into()));
+                    }
+                    other => {
+                        log::warn!("SETUP for unsupported stream type {other}");
+                        continue;
+                    }
+                }
+                out.push(Value::Dictionary(r));
+            }
+            res.insert("streams".into(), Value::Array(out));
+        }
+        Ok(Response::ok().plist(Value::Dictionary(res)))
+    }
+
+    fn teardown(&mut self, req: &Request) -> Response {
+        let mut types = vec![];
+        if let Ok(v) = Value::from_reader(std::io::Cursor::new(&req.body)) {
+            if let Some(streams) = v.as_dictionary().and_then(|d| d.get("streams")).and_then(Value::as_array) {
+                types = streams
+                    .iter()
+                    .filter_map(|s| s.as_dictionary()?.get("type")?.as_unsigned_integer())
+                    .collect();
+            }
+        }
+        if types.is_empty() {
+            self.stop_all();
+        } else {
+            if types.contains(&110) {
+                self.stop_mirror();
+            }
+            if types.contains(&96) {
+                self.stop_audio();
+            }
+        }
+        Response::ok().header("Connection", "close")
+    }
+}
+
+pub fn db_to_linear(db: f64) -> f64 {
+    if db <= -144.0 { 0.0 } else { 10f64.powf(db.clamp(-144.0, 0.0) / 20.0) }
+}
+
+pub fn linear_to_db(v: f64) -> f64 {
+    if v <= 0.0 { -144.0 } else { (20.0 * v.log10()).clamp(-144.0, 0.0) }
+}
+
+async fn write_response(w: &mut (impl AsyncWriteExt + Unpin), req: &Request, mut resp: Response) -> Result<bool> {
+    let protocol = if req.protocol.starts_with("HTTP") { req.protocol.as_str() } else { "RTSP/1.0" };
+    let mut head = format!("{protocol} {} {}\r\n", resp.status, resp.reason);
+    if let Some(cseq) = req.header("cseq") {
+        resp.headers.push(("CSeq".into(), cseq.into()));
+        if req.method != "RECORD" {
+            resp.headers.push(("Audio-Jack-Status".into(), "connected; type=digital".into()));
+        }
+    }
+    resp.headers.push(("Server".into(), format!("AirTunes/{}", mdns::SRCVERS)));
+    resp.headers.push(("Content-Length".into(), resp.body.len().to_string()));
+    for (k, v) in &resp.headers {
+        head.push_str(&format!("{k}: {v}\r\n"));
+    }
+    head.push_str("\r\n");
+    w.write_all(head.as_bytes()).await?;
+    w.write_all(&resp.body).await?;
+    w.flush().await?;
+    Ok(resp.close)
+}
+
+pub async fn serve(shared: Arc<Shared>, sock: TcpStream, peer: SocketAddr, id: u64) {
+    let (rd, mut wr) = sock.into_split();
+    let mut rd = BufReader::new(rd);
+    let mut shutdown = shared.shutdown.subscribe();
+    let mut s = Session {
+        shared: shared.clone(),
+        id,
+        peer,
+        fairplay: FairPlay::new(),
+        pair: PairVerify::default(),
+        aes_key: None,
+        aes_iv: [0; 16],
+        volume: watch::channel(1.0).0,
+        ntp: None,
+        mirror: None,
+        audio: None,
+        streaming: false,
+        kill_rx: None,
+    };
+    loop {
+        let kill = async {
+            match s.kill_rx.as_mut() {
+                Some(rx) => {
+                    let _ = rx.await;
+                }
+                None => std::future::pending::<()>().await,
+            }
+        };
+        let req = tokio::select! {
+            r = read_request(&mut rd) => r,
+            _ = kill => { log::info!("[{id}] session ended by receiver"); break; }
+            _ = shutdown.changed() => break,
+        };
+        let req = match req {
+            Ok(Some(r)) => r,
+            Ok(None) => break,
+            Err(e) => {
+                log::debug!("[{id}] read error: {e}");
+                break;
+            }
+        };
+        let resp = s.handle(&req).await;
+        match write_response(&mut wr, &req, resp).await {
+            Ok(false) => {}
+            _ => break,
+        }
+    }
+    s.stop_all();
+    if s.streaming {
+        shared.release(id);
+        log::info!("client disconnected");
+        let _ = shared.events.send(ReceiverEvent::ClientDisconnected);
+    }
+}

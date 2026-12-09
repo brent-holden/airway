@@ -1,0 +1,198 @@
+//! StatusNotifierItem tray icon (shown on GNOME by the AppIndicator extension).
+
+use crate::audio_out::AirPlaySink;
+use crate::cast::discovery::CastDevice;
+use ksni::menu::{CheckmarkItem, StandardItem, SubMenu};
+use ksni::{MenuItem, ToolTip};
+use tokio::sync::mpsc::UnboundedSender;
+
+#[derive(Debug, Clone)]
+pub enum Command {
+    ToggleTarget(String),
+    StopSharing,
+    ToggleReceiver,
+    DisconnectClient,
+    ToggleFullscreen,
+    ToggleAutostart,
+    ToggleRestoreAudio,
+    ToggleGrouping,
+    Refresh,
+    EditConfig,
+    Quit,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct View {
+    pub devices: Vec<AirPlaySink>,
+    pub casts: Vec<CastDevice>,
+    /// AirPlay sink node names and `cast:<id>` keys.
+    pub targets: Vec<String>,
+    pub audio_error: Option<String>,
+    pub receiver_on: bool,
+    pub receiver_name: String,
+    pub receiver_error: Option<String>,
+    pub client: Option<String>,
+    pub fullscreen: bool,
+    pub autostart: bool,
+    pub restore_audio: bool,
+    pub group_destinations: bool,
+}
+
+pub struct Tray {
+    pub view: View,
+    pub cmd: UnboundedSender<Command>,
+}
+
+impl Tray {
+    fn send(&self, c: Command) {
+        let _ = self.cmd.send(c);
+    }
+}
+
+pub fn cast_key(id: &str) -> String {
+    format!("cast:{id}")
+}
+
+impl View {
+    /// All destinations as (label, icon, key), sorted by name.
+    pub fn destinations(&self) -> Vec<(String, &'static str, String)> {
+        let mut d: Vec<_> = self
+            .devices
+            .iter()
+            .map(|s| (s.label.clone(), crate::icons::AIRPLAY, s.node.clone()))
+            .chain(self.casts.iter().map(|c| (c.name.clone(), crate::icons::CHROMECAST, cast_key(&c.id))))
+            .collect();
+        d.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+        d
+    }
+}
+
+fn label(text: impl Into<String>) -> MenuItem<Tray> {
+    StandardItem { label: text.into(), enabled: false, ..Default::default() }.into()
+}
+
+fn action(text: impl Into<String>, icon: &str, c: Command) -> MenuItem<Tray> {
+    StandardItem {
+        label: text.into(),
+        icon_name: icon.into(),
+        activate: Box::new(move |t: &mut Tray| t.send(c.clone())),
+        ..Default::default()
+    }
+    .into()
+}
+
+fn check(text: impl Into<String>, checked: bool, c: Command) -> MenuItem<Tray> {
+    check_icon(text, "", checked, c)
+}
+
+fn check_icon(text: impl Into<String>, icon: &str, checked: bool, c: Command) -> MenuItem<Tray> {
+    CheckmarkItem {
+        label: text.into(),
+        icon_name: icon.into(),
+        checked,
+        activate: Box::new(move |t: &mut Tray| t.send(c.clone())),
+        ..Default::default()
+    }
+    .into()
+}
+
+impl ksni::Tray for Tray {
+    fn id(&self) -> String {
+        "airway".into()
+    }
+
+    fn title(&self) -> String {
+        "Airway".into()
+    }
+
+    fn icon_name(&self) -> String {
+        if self.view.client.is_some() {
+            crate::icons::MIRRORING
+        } else if !self.view.targets.is_empty() {
+            crate::icons::AUDIO
+        } else {
+            crate::icons::IDLE
+        }
+        .into()
+    }
+
+    fn icon_theme_path(&self) -> String {
+        crate::icons::theme_path().to_string_lossy().into_owned()
+    }
+
+    fn tool_tip(&self) -> ToolTip {
+        let v = &self.view;
+        let mut lines = vec![];
+        if let Some(c) = &v.client {
+            lines.push(format!("Mirroring from {c}"));
+        } else if v.receiver_on {
+            lines.push(format!("Receiving as \"{}\"", v.receiver_name));
+        }
+        if !v.targets.is_empty() {
+            let names: Vec<_> =
+                v.destinations().into_iter().filter(|(_, _, k)| v.targets.contains(k)).map(|(l, _, _)| l).collect();
+            lines.push(format!("Audio → {}", names.join(", ")));
+        }
+        ToolTip { title: "Airway".into(), description: lines.join("\n"), ..Default::default() }
+    }
+
+    fn menu(&self) -> Vec<MenuItem<Self>> {
+        let v = &self.view;
+        let mut m = vec![label("Send audio to")];
+        m.push(check("This computer", v.targets.is_empty(), Command::StopSharing));
+        let dests = v.destinations();
+        let item = |(name, icon, key): (String, &'static str, String)| {
+            let on = v.targets.contains(&key);
+            check_icon(name, icon, on, Command::ToggleTarget(key))
+        };
+        if v.group_destinations {
+            for (title, icon) in [("AirPlay", crate::icons::AIRPLAY), ("Chromecast", crate::icons::CHROMECAST)] {
+                let group: Vec<_> = dests.iter().filter(|d| d.1 == icon).cloned().collect();
+                m.push(MenuItem::Separator);
+                m.push(StandardItem { label: title.into(), icon_name: icon.into(), enabled: false, ..Default::default() }.into());
+                if group.is_empty() {
+                    m.push(label(format!("    No {title} devices found")));
+                }
+                m.extend(group.into_iter().map(item));
+            }
+        } else {
+            if dests.is_empty() {
+                m.push(label("    No AirPlay or Chromecast speakers found"));
+            }
+            m.extend(dests.into_iter().map(item));
+        }
+        if let Some(err) = &v.audio_error {
+            m.push(label(format!("    ⚠ {err}")));
+        }
+        m.push(MenuItem::Separator);
+
+        m.push(check(format!("AirPlay receiver: \"{}\"", v.receiver_name), v.receiver_on, Command::ToggleReceiver));
+        if let Some(err) = &v.receiver_error {
+            m.push(label(format!("    ⚠ {err}")));
+        } else if let Some(c) = &v.client {
+            m.push(label(format!("    Mirroring from {c}")));
+            m.push(action("    Disconnect", "media-playback-stop-symbolic", Command::DisconnectClient));
+        } else if v.receiver_on {
+            m.push(label("    Waiting for an iPad or iPhone…"));
+        }
+        m.push(MenuItem::Separator);
+
+        m.push(
+            SubMenu {
+                label: "Settings".into(),
+                submenu: vec![
+                    check("Open mirror window fullscreen", v.fullscreen, Command::ToggleFullscreen),
+                    check("Group speakers by type", v.group_destinations, Command::ToggleGrouping),
+                    check("Remember audio destination", v.restore_audio, Command::ToggleRestoreAudio),
+                    check("Start Airway at login", v.autostart, Command::ToggleAutostart),
+                    action("Refresh speakers", "view-refresh-symbolic", Command::Refresh),
+                    action("Edit config file…", "document-edit-symbolic", Command::EditConfig),
+                ],
+                ..Default::default()
+            }
+            .into(),
+        );
+        m.push(action("Quit", "application-exit-symbolic", Command::Quit));
+        m
+    }
+}

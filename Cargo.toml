@@ -1,0 +1,30 @@
+[package]
+name = "airway"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "AirPlay audio sender + AirPlay screen-mirroring receiver for Linux desktops"
+
+[dependencies]
+anyhow = "1"
+log = "0.4"
+env_logger = "0.11"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "macros", "process", "signal"] }
+openssl = "0.10"
+plist = "1"
+ksni = "0.3"
+gtk4 = { version = "0.11", features = ["v4_14"] }
+gstreamer = "0.25"
+gstreamer-app = "0.25"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+async-channel = "2"
+dirs = "6"
+libc = "0.2"
+tokio-openssl = "0.6"
+
+[build-dependencies]
+cc = "1"
+
+[profile.release]
+lto = "thin"
