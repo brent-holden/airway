@@ -14,12 +14,17 @@ Airway is written in Rust. The AirPlay receiver is a from-scratch implementation
 
 ### Fedora RPM (recommended)
 
-Airway needs [RPM Fusion](https://rpmfusion.org/Configuration) for H.264 video decoding, so enable it first:
-
 ```sh
-sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
+sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm   # recommended
 sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.4.2/airway-0.4.2-1.fc45.x86_64.rpm
 ```
+
+**Enable [RPM Fusion](https://rpmfusion.org/Configuration) first (the first line) if you want screen mirroring.** Airway installs and plays audio without it, but Fedora's own video codecs aren't good enough for mirroring:
+
+- **Mirroring from an iPad** shows a garbled picture. iOS sends H.264 High profile, which Fedora can't decode.
+- **Mirroring to an Apple TV** works, but falls back to a slower, lower-quality software encoder that uses more CPU.
+
+With RPM Fusion enabled, installing Airway pulls in the right codecs automatically. If you add RPM Fusion later, run `sudo dnf install libavcodec-freeworld gstreamer1-plugins-ugly`. See [Video codecs](#video-codecs) for GPU acceleration.
 
 ### Flatpak (any distribution)
 
@@ -118,7 +123,7 @@ Airway checks for the most common problems itself and lists them at the top of t
 |---|---|
 | An Apple device shows ⚠️ and its details say *403 Forbidden* | Devices on version 27 (tvOS, HomePod, macOS) refuse older-style AirPlay from non-Apple senders, whatever their *Allow Access* setting. Apple TVs work once paired (click them). HomePods and Macs on 27 need AirPlay 2 audio, which Airway doesn't support yet. On older versions, set *Allow Access* to *Anyone on the Same Network*. |
 | A speaker shows ⚠️ for the firewall | Click **Fix firewall…**, or run `airway-firewall enable`. |
-| Mirrored video from an iPad is garbled or smeared | There's no High-profile H.264 decoder. See [H.264 decoders](#h264-decoders). |
+| Mirrored video from an iPad is garbled or smeared | There's no High-profile H.264 decoder. Enable RPM Fusion and install `libavcodec-freeworld`; see [Video codecs](#video-codecs). |
 | The iPad lists Airway but won't connect | Usually the firewall. iOS prefers IPv6, so your LAN's IPv6 prefixes must be allowed as well as IPv4 (`airway-firewall enable` does both). |
 | The iPad doesn't list Airway at all | Check that the receiver is on (🟢), that `avahi-daemon` is running, and that the iPad is on the same network. |
 | A Chromecast shows "Desktop audio" but nothing plays | It couldn't fetch the stream: check `airway-firewall status`. |
@@ -166,9 +171,16 @@ A few advanced options exist only in `config.json`. Quit Airway before editing i
 
 `airway-firewall status` shows the rules and `airway-firewall disable` removes them. Re-run `enable` if you move networks. On managed machines where the stock Fedora Workstation rule for ports 1025–65535 was removed, the iPad will *list* the receiver but can't connect until these ports are open.
 
-### H.264 decoders
+### Video codecs
 
-iOS mirrors in H.264 *High* profile. Stock Fedora can't decode that: OpenH264 is Baseline-only, and Fedora's Intel VA-API driver has H.264 removed. The RPM pulls in the software decoder from RPM Fusion (`libavcodec-freeworld` and `gstreamer1-plugin-libav`). GPU decoding is optional but lighter:
+Screen mirroring needs H.264 in both directions, and stock Fedora's support is limited: its OpenH264 handles only the Baseline profile, and its Intel VA-API driver has H.264 removed. RPM Fusion fills the gaps. The RPM *recommends* these packages, so dnf installs them automatically when RPM Fusion is enabled:
+
+| package (RPM Fusion) | what it's for | without it |
+|---|---|---|
+| `libavcodec-freeworld` | decoding an iPad's mirrored screen (`avdec_h264`) | garbled picture, and a warning in the tray |
+| `gstreamer1-plugins-ugly` | encoding your screen for an Apple TV (`x264enc`) | Fedora's OpenH264 encoder: slower, lower quality |
+
+GPU encoding and decoding are faster still and use far less CPU. They need RPM Fusion's nonfree repository:
 
 ```sh
 sudo dnf install https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-$(rpm -E %fedora).noarch.rpm
@@ -176,7 +188,7 @@ sudo dnf swap libva-intel-media-driver intel-media-driver --allowerasing   # Int
 sudo dnf swap mesa-va-drivers mesa-va-drivers-freeworld --allowerasing     # AMD
 ```
 
-Airway prefers `vah264dec`, then `vaapih264dec`, `nvh264dec`, `avdec_h264` and finally `openh264dec`. The log says which it picked (`video decoder: …`). With only OpenH264, the tray shows a warning.
+For decoding, Airway prefers `vah264dec`, then `vaapih264dec`, `nvh264dec`, `avdec_h264` and finally `openh264dec`; the log says which it picked (`video decoder: …`). For encoding it prefers `vah264enc`, then `x264enc`, then `openh264enc`. The Flatpak includes all of these and needs nothing extra.
 
 ## Development
 

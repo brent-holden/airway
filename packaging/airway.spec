@@ -48,11 +48,18 @@ Requires:       xdg-utils
 Requires:       firewalld-filesystem
 Requires(post): firewalld-filesystem
 
-# H.264 High profile decoding (iOS mirrors in High profile). Fedora's own
-# decoders are Baseline-only, so this needs RPM Fusion: libavcodec-freeworld
-# (or RPM Fusion's full ffmpeg-libs) gives GStreamer's avdec_h264.
+# AAC encoding for Apple TV mirroring (avenc_aac); Fedora's own ffmpeg-free.
 Requires:       gstreamer1-plugin-libav
-Requires:       (libavcodec-freeworld or ffmpeg-libs)
+# Screen mirroring codecs from RPM Fusion (free), recommended rather than
+# required so Airway installs on stock Fedora:
+# - iOS mirrors in H.264 High profile; Fedora's decoders are Baseline-only.
+#   libavcodec-freeworld (or the full ffmpeg-libs) gives avdec_h264.
+# - x264enc (plugins-ugly) is a better software encoder for Apple TV
+#   mirroring than OpenH264.
+Recommends:     (libavcodec-freeworld or ffmpeg-libs)
+Recommends:     gstreamer1-plugins-ugly
+# Fallback H.264 encoder/decoder from Fedora (Cisco OpenH264 repo).
+Recommends:     gstreamer1-plugin-openh264
 Recommends:     gnome-shell-extension-appindicator
 Recommends:     firewalld
 
@@ -67,9 +74,12 @@ Airway is a tray app for Linux desktops that:
 - plays to several speakers at once, mixing AirPlay and Chromecast,
 - acts as an AirPlay screen-mirroring receiver for iPad and iPhone.
 
-This package requires RPM Fusion (free) for H.264 High profile decoding
-(libavcodec-freeworld). For GPU decoding also install intel-media-driver or
-mesa-va-drivers-freeworld from RPM Fusion. Airway checks the firewall and
+Screen mirroring needs codecs from RPM Fusion: without them, mirroring from
+an iPad shows a garbled picture and mirroring to an Apple TV uses a slower,
+lower-quality software encoder. Enable RPM Fusion (free) before installing
+and the codecs come in automatically; for GPU encoding and decoding also
+install intel-media-driver or mesa-va-drivers-freeworld. Audio works without
+RPM Fusion. Airway checks the firewall and
 offers to open its ports for your local network ("airway-firewall enable").
 
 %prep
@@ -123,6 +133,7 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{app_id}.meta
 - One Apple TV refusing audio no longer silences the other speakers
 - Faster pairing prompt (asks the TV directly whether it needs a password)
 - App ID is now io.github.brent_holden.Airway (was io.github.airway.Airway)
+- RPM Fusion codecs are recommended, not required (needed for good screen mirroring)
 
 * Wed Dec 09 2026 Brent Holden - 0.4.1-1
 - Apple TVs: one pairing covers audio and mirroring; same icon in both lists
