@@ -104,10 +104,10 @@ enum Light {
 impl Light {
     fn glyph(self) -> &'static str {
         match self {
-            Light::Off => "⚪",
-            Light::Connecting => "🟡",
-            Light::On => "🟢",
-            Light::Blocked => "🔒",
+            // Selected = green; everything else gets blank space the width of
+            // the emoji so names stay aligned.
+            Light::On | Light::Connecting => "🟢",
+            Light::Off | Light::Blocked => "\u{2003}\u{2009}",
         }
     }
 }
