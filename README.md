@@ -79,6 +79,8 @@ Airway checks for the problems that most often make AirPlay and Chromecast "just
 
 Tray menu:
 
+Each destination shows a status light on the left: ⚪ off, 🟡 connecting, 🟢 playing, 🔒 blocked by the device's own settings. On the right is its AirPlay or Chromecast glyph, in colour while it's active. Click a 🔒 speaker to see why it's blocked and how to fix it.
+
 - **Send audio to**: tick one or more AirPlay or Chromecast destinations. If the Chromecasts you tick make up a whole speaker group from the Google Home app, Airway casts to the group, because only Google's multi-room playback keeps several Chromecasts in sync. Other combinations play independently and may drift; the menu suggests making a group. Ticking several creates a PipeWire combine-sink. *This computer* puts audio back where it was. Expect latency of about 2 s to AirPlay and 3–5 s to Chromecast; both protocols buffer by design, so this suits music better than video. If someone else starts casting to a Chromecast you're using, Airway drops it and notes why in the menu.
 - **AirPlay receiver**: toggles the receiver. While an iPad is mirroring, a window opens:
   - double-click or <kbd>F11</kbd> toggles fullscreen

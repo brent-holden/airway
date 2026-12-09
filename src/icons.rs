@@ -44,3 +44,8 @@ pub fn install() {
         }
     }
 }
+
+/// Coloured glyphs for active destinations (PNG, sent as dbusmenu icon-data
+/// because symbolic icons are always drawn in the menu's text colour).
+pub const AIRPLAY_ACTIVE_PNG: &[u8] = include_bytes!("../data/icons/active/airway-airplay-active.png");
+pub const CHROMECAST_ACTIVE_PNG: &[u8] = include_bytes!("../data/icons/active/airway-chromecast-active.png");

@@ -14,7 +14,7 @@ async fn main() -> anyhow::Result<()> {
         let a = raop_probe::probe(ip, s.port).await;
         println!("{:<26} {:<16} {:?}", s.label, s.model, a);
         if let Some(adv) = raop_probe::advice(&s.label, &s.model, &a) {
-            println!("    → {adv}");
+            println!("    {}", adv.replace('\n', "\n    "));
         }
     }
     Ok(())

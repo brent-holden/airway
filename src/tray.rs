@@ -18,6 +18,7 @@ pub enum Command {
     ToggleGrouping,
     FixFirewall,
     ShowHelp,
+    Recheck,
     About,
     Refresh,
     EditConfig,
@@ -41,9 +42,11 @@ pub struct View {
     pub group_destinations: bool,
     /// Problems found by self-diagnosis.
     pub issues: Vec<crate::diagnose::Issue>,
-    /// AirPlay sink node -> why the speaker refuses us.
-    pub refused: std::collections::HashMap<String, String>,
+    /// AirPlay sink node -> (short reason for the menu, full advice).
+    pub refused: std::collections::HashMap<String, (String, String)>,
     pub fixing_firewall: bool,
+    /// Chromecast target keys whose device has confirmed playback.
+    pub cast_playing: std::collections::HashSet<String>,
 }
 
 pub struct Tray {
@@ -83,6 +86,45 @@ fn action(text: impl Into<String>, icon: &str, c: Command) -> MenuItem<Tray> {
     StandardItem {
         label: text.into(),
         icon_name: icon.into(),
+        activate: Box::new(move |t: &mut Tray| t.send(c.clone())),
+        ..Default::default()
+    }
+    .into()
+}
+
+/// Status light shown at the start of a destination's label.
+#[derive(Clone, Copy, PartialEq)]
+enum Light {
+    Off,
+    Connecting,
+    On,
+    Blocked,
+}
+
+impl Light {
+    fn glyph(self) -> &'static str {
+        match self {
+            Light::Off => "⚪",
+            Light::Connecting => "🟡",
+            Light::On => "🟢",
+            Light::Blocked => "🔒",
+        }
+    }
+}
+
+/// A destination row: coloured status light on the left, the AirPlay or
+/// Chromecast glyph on the right (in colour while active).
+fn destination(name: String, icon: &str, light: Light, c: Command) -> MenuItem<Tray> {
+    let active = matches!(light, Light::On | Light::Connecting);
+    let (icon_name, icon_data) = match (active, icon) {
+        (true, i) if i == crate::icons::AIRPLAY => (String::new(), crate::icons::AIRPLAY_ACTIVE_PNG.to_vec()),
+        (true, i) if i == crate::icons::CHROMECAST => (String::new(), crate::icons::CHROMECAST_ACTIVE_PNG.to_vec()),
+        _ => (icon.to_string(), vec![]),
+    };
+    StandardItem {
+        label: format!("{}  {name}", light.glyph()),
+        icon_name,
+        icon_data,
         activate: Box::new(move |t: &mut Tray| t.send(c.clone())),
         ..Default::default()
     }
@@ -162,12 +204,18 @@ impl ksni::Tray for Tray {
             m.push(MenuItem::Separator);
         }
         m.push(label("Send audio to"));
-        m.push(check("This computer", v.targets.is_empty(), Command::StopSharing));
+        let local = if v.targets.is_empty() { Light::On } else { Light::Off };
+        m.push(destination("This computer".into(), "computer-symbolic", local, Command::StopSharing));
         let dests = v.destinations();
         let item = |(name, icon, key): (String, &'static str, String)| {
-            let on = v.targets.contains(&key);
-            let name = if v.refused.contains_key(&key) { format!("{name} (not allowed)") } else { name };
-            check_icon(name, icon, on, Command::ToggleTarget(key))
+            let selected = v.targets.contains(&key);
+            let (light, name) = match v.refused.get(&key) {
+                Some((why, _)) if !selected => (Light::Blocked, format!("{name} — {why}")),
+                _ if selected && key.starts_with("cast:") && !v.cast_playing.contains(&key) => (Light::Connecting, name),
+                _ if selected => (Light::On, name),
+                _ => (Light::Off, name),
+            };
+            destination(name, icon, light, Command::ToggleTarget(key))
         };
         if v.group_destinations {
             for (title, icon) in [("AirPlay", crate::icons::AIRPLAY), ("Chromecast", crate::icons::CHROMECAST)] {

@@ -141,13 +141,18 @@ impl Controller {
             log::error!("chromecast: {e:#}");
             self.view.audio_error = Some(format!("Chromecast: {e:#}"));
         }
+        let targets = self.view.targets.clone();
+        self.view.cast_playing.retain(|k| targets.contains(k));
         self.cfg.audio_targets = self.view.targets.clone();
         self.cfg.save();
     }
 
     async fn cast_event(&mut self, e: CastEvent) {
         match e {
-            CastEvent::Playing { .. } => {}
+            CastEvent::Playing { id } => {
+                let covered = self.cast_cover.get(&id).cloned().unwrap_or_else(|| vec![id.clone()]);
+                self.view.cast_playing.extend(covered.iter().map(|c| tray::cast_key(c)));
+            }
             CastEvent::Ended { id, name, reason } => {
                 self.cast.ended(&id);
                 let covered = self.cast_cover.remove(&id).unwrap_or_else(|| vec![id.clone()]);
@@ -185,11 +190,20 @@ impl Controller {
                             let access = raop_probe::probe(ip, dev.port).await;
                             match raop_probe::advice(&dev.label, &dev.model, &access) {
                                 Some(adv) => {
-                                    log::warn!("{adv}");
-                                    self.view.refused.insert(node.clone(), adv);
+                                    log::warn!("{}: {access:?}", dev.label);
+                                    let why = raop_probe::short_reason(&access).to_string();
+                                    self.view.refused.insert(node.clone(), (why, adv.clone()));
                                     self.refresh_issues().await;
-                                    self.view.audio_error =
-                                        Some(format!("{} refused AirPlay. See \"Show details…\"", dev.label));
+                                    // Explain right away, for this speaker.
+                                    let _ = self
+                                        .ui
+                                        .send(UiRequest::ShowHelp {
+                                            title: format!("Why can't Airway play to {}?", dev.label),
+                                            text: adv,
+                                            can_fix: false,
+                                            recheck: true,
+                                        })
+                                        .await;
                                     return true;
                                 }
                                 None => {
@@ -220,7 +234,11 @@ impl Controller {
             Command::ShowHelp => {
                 let text = self.help_text();
                 let can_fix = self.view.issues.iter().any(|i| i.fix == diagnose::Fix::Firewall);
-                let _ = self.ui.send(UiRequest::ShowHelp { text, can_fix }).await;
+                let title = "Airway — setup needed".to_string();
+                let _ = self.ui.send(UiRequest::ShowHelp { title, text, can_fix, recheck: true }).await;
+            }
+            Command::Recheck => {
+                self.probe_airplay().await;
             }
             Command::About => {
                 let _ = self.ui.send(UiRequest::ShowAbout).await;
@@ -293,19 +311,20 @@ impl Controller {
             issues.extend(diagnose::route_issues(&dev, &inp.airplay).await);
         }
         if !self.view.refused.is_empty() {
-            let mut advice: Vec<&String> = self.view.refused.values().collect();
+            let mut advice: Vec<String> = self.view.refused.values().map(|(_, a)| a.clone()).collect();
             advice.sort();
             let n = advice.len();
             issues.push(diagnose::Issue {
                 title: if n == 1 {
-                    "1 AirPlay speaker refuses this computer".into()
+                    "1 AirPlay device needs a setting changed".into()
                 } else {
-                    format!("{n} AirPlay speakers refuse this computer")
+                    format!("{n} AirPlay devices need a setting changed")
                 },
                 detail: format!(
-                    "Apple devices only accept AirPlay from senders their access setting allows. Change it on \
-                     each device, then pick the speaker again:\n\n{}",
-                    advice.iter().map(|a| format!("• {a}")).collect::<Vec<_>>().join("\n\n")
+                    "By default, Apple TVs, HomePods and Macs only accept AirPlay from Apple devices in your Home. \
+                     When Airway asked each one to play, it said no. Nothing is wrong with this computer or your \
+                     network: the fix is one setting on each device.\n\n{}",
+                    advice.join("\n\n· · ·\n\n")
                 ),
                 fix: diagnose::Fix::None,
             });
@@ -325,7 +344,9 @@ impl Controller {
             let ip = d.ip?;
             Some(tokio::spawn(async move {
                 let a = raop_probe::probe(ip, d.port).await;
-                (d.node.clone(), raop_probe::advice(&d.label, &d.model, &a), matches!(a, raop_probe::Access::Unreachable(_)))
+                let entry = raop_probe::advice(&d.label, &d.model, &a)
+                    .map(|adv| (raop_probe::short_reason(&a).to_string(), adv));
+                (d.node.clone(), entry, matches!(a, raop_probe::Access::Unreachable(_)))
             }))
         });
         let handles: Vec<_> = checks.collect();
@@ -572,11 +593,17 @@ fn main() -> Result<()> {
                             w.close();
                         }
                     }
-                    UiRequest::ShowHelp { text, can_fix } => {
+                    UiRequest::ShowHelp { title, text, can_fix, recheck } => {
                         let tx = cmd_tx.clone();
-                        help_window::show(&app, &text, can_fix, move || {
-                            let _ = tx.send(Command::FixFirewall);
+                        let tx2 = cmd_tx.clone();
+                        let recheck: Option<Box<dyn Fn()>> = recheck.then(|| {
+                            Box::new(move || {
+                                let _ = tx2.send(Command::Recheck);
+                            }) as Box<dyn Fn()>
                         });
+                        help_window::show(&app, &title, &text, can_fix, move || {
+                            let _ = tx.send(Command::FixFirewall);
+                        }, recheck);
                     }
                     UiRequest::ShowAbout => help_window::about(&app),
                     UiRequest::Quit => break,

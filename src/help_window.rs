@@ -3,10 +3,17 @@
 use gtk4 as gtk;
 use gtk4::prelude::*;
 
-pub fn show(app: &gtk::Application, text: &str, can_fix: bool, on_fix: impl Fn() + 'static) {
+pub fn show(
+    app: &gtk::Application,
+    title: &str,
+    text: &str,
+    can_fix: bool,
+    on_fix: impl Fn() + 'static,
+    on_recheck: Option<Box<dyn Fn()>>,
+) {
     let window = gtk::Window::builder()
         .application(app)
-        .title("Airway — setup needed")
+        .title(title)
         .default_width(680)
         .default_height(520)
         .build();
@@ -41,6 +48,20 @@ pub fn show(app: &gtk::Application, text: &str, can_fix: bool, on_fix: impl Fn()
             }
         });
         buttons.append(&fix);
+    }
+    if let Some(recheck) = on_recheck {
+        let b = gtk::Button::with_label("Check again");
+        if !can_fix {
+            b.add_css_class("suggested-action");
+        }
+        let w = window.downgrade();
+        b.connect_clicked(move |_| {
+            recheck();
+            if let Some(w) = w.upgrade() {
+                w.close();
+            }
+        });
+        buttons.append(&b);
     }
     let close = gtk::Button::with_label("Close");
     let w = window.downgrade();

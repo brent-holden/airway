@@ -46,7 +46,7 @@ pub enum UiRequest {
     },
     CloseVideo,
     /// Show the "setup needed" window.
-    ShowHelp { text: String, can_fix: bool },
+    ShowHelp { title: String, text: String, can_fix: bool, recheck: bool },
     ShowAbout,
     /// Controller finished shutting down; quit the GTK app.
     Quit,

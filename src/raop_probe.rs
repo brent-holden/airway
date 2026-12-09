@@ -102,31 +102,57 @@ fn classify(status: u16) -> Access {
     }
 }
 
-/// What to tell the user, given the device model from its advertisement.
+/// Short reason for the tray menu, e.g. "blocked by its AirPlay settings".
+pub fn short_reason(access: &Access) -> &'static str {
+    match access {
+        Access::Ok => "",
+        Access::Forbidden => "blocked by its AirPlay settings",
+        Access::NeedsAuth(_) => "needs a password (unsupported)",
+        Access::Unreachable(_) => "not reachable",
+        Access::Other(_) => "refused",
+    }
+}
+
+fn kind(model: &str) -> &'static str {
+    if model.starts_with("AppleTV") {
+        "Apple TV"
+    } else if model.starts_with("AudioAccessory") {
+        "HomePod"
+    } else if model.starts_with("Mac") || model.starts_with("iMac") {
+        "Mac"
+    } else {
+        "device"
+    }
+}
+
+/// What happened and what to do, in plain words, for one speaker.
 pub fn advice(name: &str, model: &str, access: &Access) -> Option<String> {
-    let mac = model.starts_with("Mac") || model.starts_with("iMac");
-    let appletv = model.starts_with("AppleTV");
-    let homepod = model.starts_with("AudioAccessory");
+    let k = kind(model);
+    let steps = match k {
+        "Apple TV" => "On the Apple TV:\n  1. Open Settings\n  2. Go to AirPlay and HomeKit\n  3. Select Allow Access\n  \
+                       4. Choose \"Everyone\" or \"Anyone on the Same Network\"\n  5. Make sure Require Password is off",
+        "HomePod" => "On an iPhone or iPad:\n  1. Open the Home app\n  2. Tap ⋯ → Home Settings → Speakers & TV\n  \
+                      3. Under Allow Speaker & TV Access, choose \"Everyone\" or \"Anyone on the Same Network\"\n  \
+                      4. Make sure Require Password is off",
+        "Mac" => "On that Mac:\n  1. Open System Settings → General → AirDrop & Handoff\n  2. Make sure AirPlay Receiver is on\n  \
+                  3. Set \"Allow AirPlay for\" to \"Anyone on the same network\" or \"Everyone\"\n  \
+                  4. Make sure Require Password is off",
+        _ => "Open the speaker's AirPlay settings and allow AirPlay from everyone on the network, without a password.",
+    };
     Some(match access {
         Access::Ok => return None,
-        Access::Forbidden if appletv => format!(
-            "\"{name}\" refused AirPlay from this computer. On the Apple TV open Settings → AirPlay and HomeKit → \
-             Allow Access and choose \"Everyone\" or \"Anyone on the Same Network\"."
+        Access::Forbidden => format!(
+            "{name} ({k}) is set to only accept AirPlay from Apple devices in your Home, so it turned this computer \
+             away (it answered \"403 Forbidden\"). This isn't a problem with your computer, network or firewall; \
+             it's a setting on the {k} itself, and Apple's default.\n\n{steps}\n\nThen pick {name} in Airway again."
         ),
-        Access::Forbidden if homepod => format!(
-            "\"{name}\" refused AirPlay from this computer. In the Home app open Home Settings → Speakers & TV → \
-             Allow Speaker & TV Access and choose \"Everyone\" or \"Anyone on the Same Network\"."
+        Access::NeedsAuth(code) => format!(
+            "{name} ({k}) asks for a password or a verification PIN (it answered {code}). PipeWire's AirPlay sender, \
+             which Airway uses, doesn't support that.\n\n{steps}\n\nThen pick {name} in Airway again."
         ),
-        Access::Forbidden if mac => format!(
-            "\"{name}\" refused AirPlay from this computer. On that Mac open System Settings → General → AirDrop & \
-             Handoff → AirPlay Receiver and set \"Allow AirPlay for\" to \"Anyone on the same network\" or \"Everyone\"."
-        ),
-        Access::Forbidden => format!("\"{name}\" refused AirPlay from this computer (403). Check its AirPlay access settings."),
-        Access::NeedsAuth(_) => format!(
-            "\"{name}\" requires a password or device verification, which PipeWire's AirPlay sender doesn't support. \
-             Turn off \"Require Password\"/device verification in its AirPlay settings."
-        ),
-        Access::Unreachable(e) => format!("Can't reach \"{name}\" ({e})."),
-        Access::Other(s) => format!("\"{name}\" rejected the AirPlay session (RTSP {s})."),
+        Access::Unreachable(e) => {
+            format!("Airway couldn't reach {name} ({e}). It may be asleep, switched off or on another network.")
+        }
+        Access::Other(code) => format!("{name} ({k}) refused the AirPlay session (RTSP {code}).\n\n{steps}"),
     })
 }
