@@ -30,14 +30,6 @@ flatpak install --user https://github.com/brent-holden/airway/releases/download/
 flatpak run io.github.brent_holden.Airway
 ```
 
-**Upgrading from a Flatpak older than 0.4.2:** the app ID changed from `io.github.airway.Airway`. Copy your settings and pairings across, then remove the old app:
-
-```sh
-mkdir -p ~/.var/app/io.github.brent_holden.Airway
-cp -a ~/.var/app/io.github.airway.Airway/{config,data} ~/.var/app/io.github.brent_holden.Airway/
-flatpak uninstall --user io.github.airway.Airway
-```
-
 The sandboxed app can't change your firewall itself. **❗ Fix firewall…** opens a window with a command to paste into a terminal, with a **Copy command** button. The same command works with firewalld (Fedora) and ufw (Ubuntu, Debian).
 
 On Ubuntu, Airway can't see ufw's rules from its sandbox, so it shows *⚠️ The firewall (ufw) may block Airway* until an Apple TV or Chromecast has actually streamed from your computer. ufw is off by default on Ubuntu; if you haven't turned it on, there's nothing to do.
