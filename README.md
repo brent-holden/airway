@@ -6,6 +6,8 @@ A tray app for Fedora/GNOME that connects your Linux desktop to the AirPlay and 
 - **Mirror your screen to an Apple TV**, with sound.
 - **Receive AirPlay screen mirroring** from an iPad or iPhone, in a window on your desktop.
 
+**Tested with** Apple TVs on tvOS 26 and tvOS 27, and iOS 27 for mirroring to the receiver.
+
 Airway is written in Rust. The AirPlay receiver is a from-scratch implementation of the protocol, apart from the FairPlay key unwrap (see [Licensing](#licensing)).
 
 **Contents:** [Install](#install) · [Using Airway](#using-airway) · [Apple TVs](#apple-tvs) · [Troubleshooting](#troubleshooting) · [Reference](#reference) · [Development](#development) · [Licensing](#licensing)
@@ -103,7 +105,7 @@ Pick an Apple TV to send your screen, or a single window, to it along with your 
 
 ### AirPlay receiver
 
-Turn it on to let iPads and iPhones mirror to this computer: pick **Airway** under *Screen Mirroring* on the device. It's off by default, so nothing listens on the network until you turn it on.
+Turn it on to let iPads and iPhones mirror to this computer: pick **Airway** under *Screen Mirroring* on the device. It's off by default, so nothing listens on the network until you turn it on. Tested with iOS 27.
 
 While a device is mirroring, a window shows its screen:
 
