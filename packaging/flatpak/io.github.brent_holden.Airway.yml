@@ -23,6 +23,8 @@ finish-args:
   # Bonjour (publish receiver, find Chromecasts) and read-only firewall checks
   - --system-talk-name=org.freedesktop.Avahi
   - --system-talk-name=org.fedoraproject.FirewallD1
+  # Display scale, to crop shared windows correctly with fractional scaling
+  - --talk-name=org.gnome.Mutter.DisplayConfig
   # "Start Airway at login"
   - --filesystem=xdg-config/autostart:create
 build-options:
