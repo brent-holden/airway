@@ -243,6 +243,10 @@ pub fn advice(name: &str, model: &str, access: &Access) -> Option<String> {
     };
     Some(match access {
         Access::Ok | Access::OkWithPassword => return None,
+        Access::Forbidden if k == "Apple TV" => format!(
+            "{name} is set to only accept AirPlay from Apple devices in your Home, but Airway can still play to it \
+             by pairing: click {name} in Airway's menu, and type the 4-digit code the TV shows. You only do this once."
+        ),
         Access::Forbidden => format!(
             "{name} ({k}) is set to only accept AirPlay from Apple devices in your Home, so it turned this computer \
              away (it answered \"403 Forbidden\"). This isn't a problem with your computer, network or firewall; \

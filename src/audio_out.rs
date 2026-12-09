@@ -149,6 +149,7 @@ pub async fn default_sink() -> Option<String> {
 pub fn is_airway_sink(name: &str) -> bool {
     name.starts_with("raop_sink.")
         || name.starts_with(crate::raop_password::NODE_PREFIX)
+        || name.starts_with(crate::airplay_video::audio::SINK_PREFIX)
         || name == COMBINE_SINK
         || name == crate::cast::stream::CAST_SINK
 }

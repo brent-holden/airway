@@ -1,6 +1,7 @@
 //! Screen mirroring to Apple TVs (AirPlay 2 URL playback of a live HLS
 //! stream, after HomeKit-style pairing).
 
+pub mod audio;
 pub mod capture;
 pub mod hap;
 pub mod session;

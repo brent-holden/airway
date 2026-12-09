@@ -253,16 +253,18 @@ async fn event_channel(mut sock: TcpStream, mut framer: Framer) {
     }
 }
 
-/// A playing URL session; dropping it stops playback.
-pub struct PlaySession {
-    conn: Option<Conn>,
-    tasks: Vec<JoinHandle<()>>,
-    uri: String,
+/// Connected, verified and SETUP-ed control session (shared by URL
+/// playback and paired audio streaming).
+pub struct Base {
+    pub conn: Conn,
+    pub pv: PairVerify,
+    pub uri: String,
+    pub tasks: Vec<JoinHandle<()>>,
+    pub addr: SocketAddr,
 }
 
-impl PlaySession {
-    /// Connects, verifies, sets up and starts playing `url` on the Apple TV.
-    pub async fn start(addr: SocketAddr, iface: Option<&str>, cred: &Credentials, url: &str, name: &str) -> Result<Self> {
+impl Base {
+    pub async fn open(addr: SocketAddr, iface: Option<&str>, cred: &Credentials, name: &str) -> Result<Self> {
         let mut c = Conn::open(addr, iface).await?;
         let pv = c.verify(cred).await?;
         let mut sid = [0u8; 4];
@@ -315,12 +317,52 @@ impl PlaySession {
             let ev = ev.context("couldn't open the Apple TV's event channel")?;
             tasks.push(tokio::spawn(event_channel(ev, Framer::new(w, rd))));
         }
+        Ok(Self { conn: c, pv, uri, tasks, addr })
+    }
 
-        let r = c.request("RECORD", &uri, "RTSP/1.0", "", None, &[]).await?;
+    pub async fn record(&mut self) -> Result<()> {
+        let uri = self.uri.clone();
+        let r = self.conn.request("RECORD", &uri, "RTSP/1.0", "", None, &[]).await?;
         if r.status != 200 {
             bail!("the Apple TV rejected RECORD ({})", r.status);
         }
+        Ok(())
+    }
 
+    pub async fn feedback(&mut self) -> Result<()> {
+        self.conn.request("POST", "/feedback", "RTSP/1.0", "", None, &[]).await?;
+        Ok(())
+    }
+
+    pub async fn teardown(mut self) {
+        let uri = self.uri.clone();
+        let _ = self.conn.request("TEARDOWN", &uri, "RTSP/1.0", "", None, &[]).await;
+        for t in self.tasks.drain(..) {
+            t.abort();
+        }
+    }
+}
+
+impl Drop for Base {
+    fn drop(&mut self) {
+        for t in self.tasks.drain(..) {
+            t.abort();
+        }
+    }
+}
+
+/// A playing URL session; dropping it stops playback.
+pub struct PlaySession {
+    base: Option<Base>,
+}
+
+impl PlaySession {
+    /// Connects, verifies, sets up and starts playing `url` on the Apple TV.
+    pub async fn start(addr: SocketAddr, iface: Option<&str>, cred: &Credentials, url: &str, name: &str) -> Result<Self> {
+        let mut b = Base::open(addr, iface, cred, name).await?;
+        b.record().await?;
+        let c = &mut b.conn;
+        let s = |v: &str| Value::String(v.into());
         let mut play = Dictionary::new();
         play.insert("Content-Location".into(), s(url));
         play.insert("Start-Position-Seconds".into(), Value::Real(0.0));
@@ -350,27 +392,19 @@ impl PlaySession {
             bail!("the Apple TV wouldn't start playback ({last})");
         }
         // Without this the Apple TV starts paused.
-        for (m, u, v) in [
-            ("PUT", "/setProperty?actionAtItemEnd", Some(0i64)),
-            ("POST", "/rate?value=1.000000", None),
-        ] {
-            let mut d = Dictionary::new();
-            if let Some(v) = v {
-                d.insert("value".into(), Value::Integer(v.into()));
-                let _ = c.plist_request(m, u, "RTSP/1.0", "", &d).await;
-            } else {
-                let _ = c.request(m, u, "RTSP/1.0", "", None, &[]).await;
-            }
-        }
-        Ok(Self { conn: Some(c), tasks, uri })
+        let mut d = Dictionary::new();
+        d.insert("value".into(), Value::Integer(0i64.into()));
+        let _ = c.plist_request("PUT", "/setProperty?actionAtItemEnd", "RTSP/1.0", "", &d).await;
+        let _ = c.request("POST", "/rate?value=1.000000", "RTSP/1.0", "", None, &[]).await;
+        Ok(Self { base: Some(b) })
     }
 
-    /// Heartbeat + status; call every ~2 s. Returns an error message if the
-    /// Apple TV reports a playback error.
+    /// Heartbeat + status; call every ~2 s. Errors if the Apple TV
+    /// reports a playback error.
     pub async fn tick(&mut self) -> Result<()> {
-        let c = self.conn.as_mut().context("session closed")?;
-        c.request("POST", "/feedback", "RTSP/1.0", "", None, &[]).await?;
-        let r = c.request("GET", "/playback-info", "HTTP/1.1", "", None, &[]).await?;
+        let b = self.base.as_mut().context("session closed")?;
+        b.feedback().await?;
+        let r = b.conn.request("GET", "/playback-info", "HTTP/1.1", "", None, &[]).await?;
         if let Some(err) = r.plist().and_then(|d| d.get("error").cloned()) {
             let code = err.as_dictionary().and_then(|e| e.get("code")).and_then(Value::as_signed_integer).unwrap_or(0);
             bail!("the Apple TV couldn't play the stream (error {code})");
@@ -379,21 +413,9 @@ impl PlaySession {
     }
 
     pub async fn stop(mut self) {
-        if let Some(mut c) = self.conn.take() {
-            let _ = c.request("POST", "/stop", "HTTP/1.1", "", None, &[]).await;
-            let uri = self.uri.clone();
-            let _ = c.request("TEARDOWN", &uri, "RTSP/1.0", "", None, &[]).await;
-        }
-        for t in self.tasks.drain(..) {
-            t.abort();
-        }
-    }
-}
-
-impl Drop for PlaySession {
-    fn drop(&mut self) {
-        for t in self.tasks.drain(..) {
-            t.abort();
+        if let Some(mut b) = self.base.take() {
+            let _ = b.conn.request("POST", "/stop", "HTTP/1.1", "", None, &[]).await;
+            b.teardown().await;
         }
     }
 }

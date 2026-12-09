@@ -67,8 +67,16 @@ struct Controller {
     /// AirPlay nodes known to require a password.
     needs_password: std::collections::HashSet<String>,
     pairings: Pairings,
-    pending_pair: Option<(String, session::Conn, hap::PairSetup)>,
+    pending_pair: Option<(String, session::Conn, hap::PairSetup, AfterPair)>,
     mirror: Option<MirrorState>,
+    /// AirPlay node -> paired AirPlay 2 audio stream (Apple TVs).
+    ap2: std::collections::HashMap<String, airplay_video::audio::Ap2Sink>,
+}
+
+#[derive(Clone, Copy)]
+enum AfterPair {
+    Mirror,
+    Audio,
 }
 
 struct MirrorState {
@@ -217,8 +225,14 @@ impl Controller {
                     t.remove(i);
                 } else {
                     // Ask AirPlay speakers first: PipeWire gives no feedback
-                    // when a speaker refuses it.
-                    if let Some(dev) = self.view.devices.iter().find(|d| d.node == node).cloned() {
+                    // when a speaker refuses it. Paired Apple TVs skip this.
+                    let dev = self.view.devices.iter().find(|d| d.node == node).cloned();
+                    if self.is_paired_tv(&node) {
+                        t.push(node);
+                        self.set_targets(t).await;
+                        return true;
+                    }
+                    if let Some(dev) = dev {
                         if let Some(ip) = dev.ip {
                             let saved = self.saved_password(&dev);
                             let access = raop_probe::probe_with(ip, dev.port, saved.as_deref()).await;
@@ -233,6 +247,15 @@ impl Controller {
                             }
                             if access == raop_probe::Access::OkWithPassword {
                                 self.needs_password.insert(node.clone());
+                            }
+                            if access == raop_probe::Access::Forbidden && airplay_video::is_video_device(&dev) {
+                                // Apple TVs accept paired senders whatever their
+                                // access setting: pair with the on-screen PIN.
+                                if let Err(e) = self.begin_pairing(node.clone(), AfterPair::Audio).await {
+                                    log::warn!("pairing with {}: {e:#}", dev.label);
+                                    self.view.audio_error = Some(format!("{}: {e:#}", dev.label));
+                                }
+                                return true;
                             }
                             match raop_probe::advice(&dev.label, &dev.model, &access) {
                                 Some(adv) => {
@@ -357,7 +380,7 @@ impl Controller {
             }
             Command::StopMirror => self.stop_mirror().await,
             Command::SubmitPin { node, pin } => {
-                if let Some((n, conn, ps)) = self.pending_pair.take() {
+                if let Some((n, conn, ps, then)) = self.pending_pair.take() {
                     if n == node {
                         match session::pair_finish(conn, ps, &pin).await {
                             Ok(cred) => {
@@ -366,7 +389,12 @@ impl Controller {
                                     log::info!("paired with {}", dev.as_ref().unwrap().label);
                                     self.pairings.set(&id, Some(cred));
                                 }
-                                return Box::pin(self.command(Command::MirrorTo(node))).await;
+                                self.view.refused.remove(&node);
+                                self.refresh_issues().await;
+                                return match then {
+                                    AfterPair::Mirror => Box::pin(self.command(Command::MirrorTo(node))).await,
+                                    AfterPair::Audio => Box::pin(self.command(Command::ToggleTarget(node))).await,
+                                };
                             }
                             Err(e) => {
                                 log::warn!("pairing: {e:#}");
@@ -423,22 +451,34 @@ impl Controller {
         true
     }
 
-    /// Starts mirroring to an Apple TV (pairing first if needed).
-    async fn mirror_to(&mut self, node: String) -> Result<()> {
-        self.stop_mirror().await;
+    /// Address, interface and pairing for an Apple TV node.
+    fn tv(&self, node: &str) -> Result<(audio_out::AirPlaySink, std::net::SocketAddr, Option<String>, String)> {
         let dev = self.view.devices.iter().find(|d| d.node == node).cloned().ok_or_else(|| anyhow::anyhow!("Apple TV not found"))?;
         let ip = dev.ip.ok_or_else(|| anyhow::anyhow!("no address for {}", dev.label))?;
         let id = airplay_video::device_id(&dev).ok_or_else(|| anyhow::anyhow!("no id for {}", dev.label))?;
-        let addr = std::net::SocketAddr::new(ip, dev.port);
-        let iface = airway::net::route_iface(ip).filter(|i| !i.starts_with("tailscale"));
-        let lan = airway::net::default_route().map(|(i, _)| i);
-        let iface = iface.or(lan);
+        let iface = airway::net::route_iface(ip)
+            .filter(|i| !i.starts_with("tailscale") && !i.starts_with("wg") && !i.starts_with("tun"))
+            .or(airway::net::default_route().map(|(i, _)| i));
+        Ok((dev.clone(), std::net::SocketAddr::new(ip, dev.port), iface, id))
+    }
+
+    /// Asks the Apple TV to show a PIN and prompts for it.
+    async fn begin_pairing(&mut self, node: String, then: AfterPair) -> Result<()> {
+        let (dev, addr, iface, _) = self.tv(&node)?;
+        let (conn, ps) = session::pair_start(addr, iface.as_deref()).await?;
+        self.pending_pair = Some((node.clone(), conn, ps, then));
+        let _ = self.ui.send(UiRequest::AskPin { node, label: dev.label.clone() }).await;
+        Ok(())
+    }
+
+    /// Starts mirroring to an Apple TV (pairing first if needed).
+    async fn mirror_to(&mut self, node: String) -> Result<()> {
+        self.stop_mirror().await;
+        let (dev, addr, iface, id) = self.tv(&node)?;
+        let ip = addr.ip();
         let Some(cred) = self.pairings.get(&id).cloned() else {
             // First time: the TV shows a PIN; ask for it, then come back here.
-            let (conn, ps) = session::pair_start(addr, iface.as_deref()).await?;
-            self.pending_pair = Some((node.clone(), conn, ps));
-            let _ = self.ui.send(UiRequest::AskPin { node, label: dev.label.clone() }).await;
-            return Ok(());
+            return self.begin_pairing(node, AfterPair::Mirror).await;
         };
 
         self.view.mirroring = Some((node.clone(), false));
@@ -498,6 +538,17 @@ impl Controller {
         }
     }
 
+    /// An Apple TV we hold a pairing for (streams via paired AirPlay 2).
+    fn is_paired_tv(&self, node: &str) -> bool {
+        self.view
+            .devices
+            .iter()
+            .find(|d| d.node == node)
+            .filter(|d| airplay_video::is_video_device(d))
+            .and_then(airplay_video::device_id)
+            .is_some_and(|id| self.pairings.get(&id).is_some())
+    }
+
     fn saved_password(&self, dev: &audio_out::AirPlaySink) -> Option<String> {
         let name = raop_password::raop_name(dev.args.as_ref()?)?;
         self.passwords.get(&name).map(str::to_string)
@@ -507,8 +558,31 @@ impl Controller {
     /// password-enabled sinks where needed and stopping unused ones.
     async fn airplay_sinks(&mut self, nodes: &[String]) -> Result<Vec<String>> {
         self.pw_sinks.retain(|node, s| nodes.contains(node) && s.alive());
+        // Paired Apple TVs no longer selected (or dead) are torn down.
+        let gone: Vec<String> = self.ap2.iter().filter(|(n, s)| !nodes.contains(n) || !s.alive()).map(|(n, _)| n.clone()).collect();
+        for n in gone {
+            if let Some(s) = self.ap2.remove(&n) {
+                s.stop().await;
+            }
+        }
         let mut out = vec![];
         for node in nodes {
+            if let Some(s) = self.ap2.get(node) {
+                out.push(s.sink.clone());
+                continue;
+            }
+            if self.is_paired_tv(node) {
+                let (dev, addr, iface, id) = self.tv(node)?;
+                let cred = self.pairings.get(&id).cloned().unwrap();
+                let sink = airplay_video::audio::Ap2Sink::start(addr, iface.as_deref(), &cred, &id, &dev.label, &self.cfg.receiver_name)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("{}: {e:#}", dev.label))?;
+                // Give PipeWire a moment to publish the new sink.
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                out.push(sink.sink.clone());
+                self.ap2.insert(node.clone(), sink);
+                continue;
+            }
             if !self.needs_password.contains(node) {
                 out.push(node.clone());
                 continue;
@@ -576,7 +650,8 @@ impl Controller {
 
     /// Check every AirPlay speaker's access (handshake only, nothing plays).
     async fn probe_airplay(&mut self) {
-        let checks = self.view.devices.iter().filter_map(|d| {
+        let paired: Vec<String> = self.view.devices.iter().filter(|d| self.is_paired_tv(&d.node)).map(|d| d.node.clone()).collect();
+        let checks = self.view.devices.iter().filter(|d| !paired.contains(&d.node)).filter_map(|d| {
             let d = d.clone();
             let ip = d.ip?;
             let pw = self.saved_password(&d);
@@ -659,6 +734,7 @@ async fn controller(
         pairings: Pairings::load(),
         pending_pair: None,
         mirror: None,
+        ap2: Default::default(),
     };
 
     if let Err(e) = audio_out::ensure_discovery().await {
@@ -768,6 +844,9 @@ async fn controller(
     }
     c.cast.shutdown().await;
     c.stop_mirror().await;
+    for (_, s) in c.ap2.drain() {
+        s.stop().await;
+    }
     c.stop_receiver();
     if let Some(t) = c.tray.take() {
         t.shutdown().await;
