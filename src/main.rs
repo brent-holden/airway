@@ -234,6 +234,14 @@ impl Controller {
                         self.set_targets(t).await;
                         return true;
                     }
+                    if dev.as_ref().is_some_and(airplay_video::is_video_device) {
+                        // Unpaired Apple TV: pair (the TV shows a PIN), then play.
+                        if let Err(e) = self.begin_pairing(node.clone(), AfterPair::Audio).await {
+                            log::warn!("pairing with {}: {e:#}", dev.as_ref().unwrap().label);
+                            self.view.audio_error = Some(format!("{}: {e:#}", dev.as_ref().unwrap().label));
+                        }
+                        return true;
+                    }
                     if let Some(dev) = dev {
                         if let Some(ip) = dev.ip {
                             let saved = self.saved_password(&dev);
@@ -688,17 +696,17 @@ impl Controller {
             .map(|d| (d.node.clone(), self.is_paired_tv(&d.node)))
             .collect();
         self.view.unpaired_tvs = tvs.iter().filter(|(_, p)| !p).map(|(n, _)| n.clone()).collect();
+        // Apple TVs are reached by pairing (one PIN covers audio and
+        // mirroring; a TV password is asked for afterwards if set).
+        self.view.needs_pin = self.view.unpaired_tvs.clone();
+        let tv_nodes: std::collections::HashSet<String> = tvs.iter().map(|(n, _)| n.clone()).collect();
         let refused = &self.view.refused;
         self.view.needs_password = refused
             .iter()
-            .filter(|(_, (why, _))| why == "needs a password" || why == "wrong password")
+            .filter(|(n, (why, _))| !tv_nodes.contains(*n) && (why == "needs a password" || why == "wrong password"))
             .map(|(n, _)| n.clone())
             .collect();
-        self.view.needs_pin = refused
-            .iter()
-            .filter(|(node, (why, _))| why == "blocked by its settings" && self.view.unpaired_tvs.contains(*node))
-            .map(|(n, _)| n.clone())
-            .collect();
+        self.view.refused.retain(|n, _| !tv_nodes.contains(n));
         let broken: Vec<&(String, String)> = self
             .view
             .refused
@@ -735,8 +743,8 @@ impl Controller {
 
     /// Check every AirPlay speaker's access (handshake only, nothing plays).
     async fn probe_airplay(&mut self) {
-        let paired: Vec<String> = self.view.devices.iter().filter(|d| self.is_paired_tv(&d.node)).map(|d| d.node.clone()).collect();
-        let checks = self.view.devices.iter().filter(|d| !paired.contains(&d.node)).filter_map(|d| {
+        // Apple TVs use pairing, not the older AirPlay this probe checks.
+        let checks = self.view.devices.iter().filter(|d| !airplay_video::is_video_device(d)).filter_map(|d| {
             let d = d.clone();
             let ip = d.ip?;
             let pw = self.saved_password(&d);

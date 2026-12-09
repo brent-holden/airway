@@ -92,7 +92,7 @@ Speakers with an AirPlay password (AirPort Express, shairport-sync with a passwo
 
 Apple devices on **version 27** (tvOS, HomePod and macOS 27, released September 2026) refuse older-style AirPlay (RAOP) from non-Apple senders with `403 Forbidden`, whatever their *Allow Access* setting says. PipeWire's AirPlay output speaks exactly that, so these devices show ⚠️ or 🔒 in the menu:
 
-- **Apple TVs:** click them to **pair** (a 4-digit code on the TV, once). Airway then uses AirPlay 2, which tvOS 27 still accepts. Screen mirroring and audio both work this way.
+- **Apple TVs:** every Apple TV shows 🔢 until it's paired. Click it in either section to **pair** with the 4-digit code the TV shows (once). That one pairing covers both audio and screen mirroring over AirPlay 2, which tvOS 27 still accepts; if the TV has an AirPlay password, Airway asks for it afterwards.
 - **HomePods and Macs on 27** need AirPlay 2 support for audio, which isn't in Airway yet.
 - **On older versions**, 403 means the device's access setting excludes this computer. Choose *Anyone on the Same Network* (Apple TV: Settings → AirPlay and HomeKit → Allow Access; HomePod: Home app → Home Settings → Speakers & TV; Mac: System Settings → General → AirDrop & Handoff → AirPlay Receiver).
 
