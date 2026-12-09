@@ -52,9 +52,17 @@ fn sink_name(id: &str) -> String {
 }
 
 impl Ap2Sink {
-    pub async fn start(addr: SocketAddr, iface: Option<&str>, cred: &Credentials, id: &str, label: &str, sender_name: &str) -> Result<Self> {
+    pub async fn start(
+        addr: SocketAddr,
+        iface: Option<&str>,
+        cred: &Credentials,
+        id: &str,
+        label: &str,
+        sender_name: &str,
+        password: Option<&str>,
+    ) -> Result<Self> {
         gst::init()?;
-        let mut base = Base::open(addr, iface, cred, sender_name).await?;
+        let mut base = Base::open(addr, iface, cred, sender_name, password).await?;
 
         let mut shk = [0u8; 32];
         openssl::rand::rand_bytes(&mut shk)?;

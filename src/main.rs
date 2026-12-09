@@ -71,6 +71,8 @@ struct Controller {
     mirror: Option<MirrorState>,
     /// AirPlay node -> paired AirPlay 2 audio stream (Apple TVs).
     ap2: std::collections::HashMap<String, airplay_video::audio::Ap2Sink>,
+    /// What to retry once the user enters a paired Apple TV's password.
+    after_password: Option<(String, AfterPair)>,
 }
 
 #[derive(Clone, Copy)]
@@ -345,6 +347,25 @@ impl Controller {
                 self.view.restore_audio = self.cfg.restore_audio;
                 self.cfg.save();
             }
+            Command::SetAirPlayPassword { node, password } if self.is_paired_tv(&node) => {
+                // Paired Apple TV with "Require Password": save it, then retry
+                // (the TV checks it during the session).
+                if let Some(name) = self.view.devices.iter().find(|d| d.node == node).and_then(|d| d.args.as_ref()).and_then(raop_password::raop_name) {
+                    self.passwords.set(&name, Some(password));
+                }
+                let then = self.after_password.take().filter(|(n, _)| *n == node).map(|(_, t)| t).unwrap_or(AfterPair::Mirror);
+                return match then {
+                    AfterPair::Mirror => Box::pin(self.command(Command::MirrorTo(node))).await,
+                    AfterPair::Audio => {
+                        let mut t = self.view.targets.clone();
+                        if !t.contains(&node) {
+                            t.push(node);
+                        }
+                        self.set_targets(t).await;
+                        true
+                    }
+                };
+            }
             Command::SetAirPlayPassword { node, password } => {
                 let Some(dev) = self.view.devices.iter().find(|d| d.node == node).cloned() else { return true };
                 let (Some(ip), Some(name)) = (dev.ip, dev.args.as_ref().and_then(raop_password::raop_name)) else {
@@ -519,17 +540,30 @@ impl Controller {
         let local = iface.as_deref().and_then(|i| airway::net::iface_addr(i, ip)).unwrap_or(ip);
         let url = cap.url_for(ip, local);
         log::info!("mirroring to {} via {url}", dev.label);
-        let sess = match session::PlaySession::start(addr, iface.as_deref(), &cred, &url, &self.cfg.receiver_name).await {
+        let pw = self.saved_password(&dev);
+        let sess = match session::PlaySession::start(addr, iface.as_deref(), &cred, &url, &self.cfg.receiver_name, pw.as_deref()).await {
             Ok(s) => s,
             Err(e) => {
                 cap.stop();
                 self.restore_after_mirror(prev_targets).await;
+                if let Some(p) = e.downcast_ref::<session::PasswordRequired>() {
+                    self.view.mirroring = None;
+                    self.ask_password(&node, &dev.label, p.wrong, AfterPair::Mirror).await;
+                    return Ok(());
+                }
                 return Err(e);
             }
         };
         self.mirror = Some(MirrorState { capture: cap, session: sess, prev_targets });
         self.view.mirroring = Some((node, true));
         Ok(())
+    }
+
+    /// Prompts for a paired Apple TV's AirPlay password, then retries.
+    async fn ask_password(&mut self, node: &str, label: &str, wrong: bool, then: AfterPair) {
+        log::info!("{label} asks for its AirPlay password{}", if wrong { " (saved one was rejected)" } else { "" });
+        self.after_password = Some((node.to_string(), then));
+        let _ = self.ui.send(UiRequest::AskPassword { node: node.to_string(), label: label.to_string(), wrong }).await;
     }
 
     async fn restore_after_mirror(&mut self, prev: Vec<String>) {
@@ -588,9 +622,18 @@ impl Controller {
             if self.is_paired_tv(node) {
                 let (dev, addr, iface, id) = self.tv(node)?;
                 let cred = self.pairings.get(&id).cloned().unwrap();
-                let sink = airplay_video::audio::Ap2Sink::start(addr, iface.as_deref(), &cred, &id, &dev.label, &self.cfg.receiver_name)
-                    .await
-                    .map_err(|e| anyhow::anyhow!("{}: {e:#}", dev.label))?;
+                let pw = self.saved_password(&dev);
+                let sink = match airplay_video::audio::Ap2Sink::start(addr, iface.as_deref(), &cred, &id, &dev.label, &self.cfg.receiver_name, pw.as_deref()).await {
+                    Ok(s) => s,
+                    Err(e) => {
+                        if let Some(p) = e.downcast_ref::<session::PasswordRequired>() {
+                            let wrong = p.wrong;
+                            self.ask_password(node, &dev.label, wrong, AfterPair::Audio).await;
+                            anyhow::bail!("{} needs its AirPlay password", dev.label);
+                        }
+                        anyhow::bail!("{}: {e:#}", dev.label);
+                    }
+                };
                 // Give PipeWire a moment to publish the new sink.
                 tokio::time::sleep(std::time::Duration::from_millis(300)).await;
                 out.push(sink.sink.clone());
@@ -778,6 +821,7 @@ async fn controller(
         pending_pair: None,
         mirror: None,
         ap2: Default::default(),
+        after_password: None,
     };
 
     if let Err(e) = audio_out::ensure_discovery().await {

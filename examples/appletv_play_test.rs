@@ -35,7 +35,7 @@ async fn main() -> anyhow::Result<()> {
         url = url.replace("live.m3u8", "test.mp4");
     }
     println!("playing {url}");
-    let mut s = PlaySession::start(std::net::SocketAddr::new(ip, dev.port), Some(&iface), &cred, &url, "Airway test").await?;
+    let mut s = PlaySession::start(std::net::SocketAddr::new(ip, dev.port), Some(&iface), &cred, &url, "Airway test", None).await?;
     for _ in 0..(secs / 2) {
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         if let Err(e) = s.tick().await {

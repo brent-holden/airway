@@ -37,7 +37,25 @@ pub struct Conn {
     pub local: IpAddr,
     pub remote: SocketAddr,
     dacp_id: String,
+    /// AirPlay password (Apple TV "Require Password"), if known.
+    pub password: Option<String>,
+    /// The TV's WWW-Authenticate challenge, once seen.
+    challenge: Option<String>,
 }
+
+/// The Apple TV wants its AirPlay password (none saved, or it was wrong).
+#[derive(Debug)]
+pub struct PasswordRequired {
+    pub wrong: bool,
+}
+
+impl std::fmt::Display for PasswordRequired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.wrong { "the Apple TV rejected the password" } else { "the Apple TV requires its AirPlay password" })
+    }
+}
+
+impl std::error::Error for PasswordRequired {}
 
 pub async fn connect_tcp(addr: SocketAddr, iface: Option<&str>) -> Result<TcpStream> {
     let sock = if addr.is_ipv4() { tokio::net::TcpSocket::new_v4()? } else { tokio::net::TcpSocket::new_v6()? };
@@ -63,6 +81,8 @@ impl Conn {
             local,
             remote: addr,
             dacp_id: id.iter().map(|b| format!("{b:02X}")).collect(),
+            password: None,
+            challenge: None,
         })
     }
 
@@ -123,6 +143,35 @@ impl Conn {
         content_type: Option<&str>,
         body: &[u8],
     ) -> Result<Response> {
+        let r = self.request_once(method, uri, protocol, extra_headers, content_type, body).await?;
+        if r.status != 401 {
+            return Ok(r);
+        }
+        // Password-protected: answer the challenge (and sign everything after).
+        let fresh = r.headers.get("www-authenticate").cloned();
+        log::debug!("{method} {uri}: 401, challenge {:?}", fresh);
+        let retry = match (&self.password, &fresh) {
+            (Some(_), Some(ch)) if self.challenge.as_ref() != Some(ch) => {
+                self.challenge = Some(ch.clone());
+                true
+            }
+            _ => false,
+        };
+        if !retry {
+            return Ok(r);
+        }
+        self.request_once(method, uri, protocol, extra_headers, content_type, body).await
+    }
+
+    async fn request_once(
+        &mut self,
+        method: &str,
+        uri: &str,
+        protocol: &str,
+        extra_headers: &str,
+        content_type: Option<&str>,
+        body: &[u8],
+    ) -> Result<Response> {
         self.cseq += 1;
         let mut h = format!("{method} {uri} {protocol}\r\nCSeq: {}\r\n", self.cseq);
         if protocol.starts_with("RTSP") || extra_headers.contains("X-Apple-StreamID") {
@@ -130,6 +179,11 @@ impl Conn {
         }
         if !extra_headers.contains("User-Agent:") {
             h.push_str(&format!("User-Agent: {UA}\r\n"));
+        }
+        if let (Some(ch), Some(pw)) = (&self.challenge, &self.password) {
+            if let Some(a) = crate::raop_probe::authorization(ch, method, uri, pw) {
+                h.push_str(&format!("Authorization: {a}\r\n"));
+            }
         }
         h.push_str(extra_headers);
         if let Some(ct) = content_type {
@@ -293,8 +347,9 @@ pub struct Base {
 }
 
 impl Base {
-    pub async fn open(addr: SocketAddr, iface: Option<&str>, cred: &Credentials, name: &str) -> Result<Self> {
+    pub async fn open(addr: SocketAddr, iface: Option<&str>, cred: &Credentials, name: &str, password: Option<&str>) -> Result<Self> {
         let mut c = Conn::open(addr, iface).await?;
+        c.password = password.map(str::to_string);
         let pv = c.verify(cred).await?;
         let mut sid = [0u8; 4];
         openssl::rand::rand_bytes(&mut sid)?;
@@ -333,6 +388,9 @@ impl Base {
         setup.insert("statsCollectionEnabled".into(), Value::Boolean(false));
         let r = c.plist_request("SETUP", &uri, "RTSP/1.0", "", &setup).await?;
         log::debug!("SETUP -> {} {:?}", r.status, r.plist());
+        if r.status == 401 {
+            return Err(PasswordRequired { wrong: password.is_some() }.into());
+        }
         if r.status != 200 {
             bail!("the Apple TV rejected SETUP ({})", r.status);
         }
@@ -399,8 +457,15 @@ impl PlaySession {
     /// Connects, verifies, sets up and starts playing `url` on the Apple TV.
     /// Uses the play-queue flow modern tvOS (26/27) requires: a
     /// remote-control stream and `/command` requests (pyatv PR #2846).
-    pub async fn start(addr: SocketAddr, iface: Option<&str>, cred: &Credentials, url: &str, name: &str) -> Result<Self> {
-        let mut b = Base::open(addr, iface, cred, name).await?;
+    pub async fn start(
+        addr: SocketAddr,
+        iface: Option<&str>,
+        cred: &Credentials,
+        url: &str,
+        name: &str,
+        password: Option<&str>,
+    ) -> Result<Self> {
+        let mut b = Base::open(addr, iface, cred, name, password).await?;
         b.feedback().await?;
         let r = b.conn.request("GET", "/info", "RTSP/1.0", "", None, &[]).await?;
         log::debug!("GET /info -> {}", r.status);
