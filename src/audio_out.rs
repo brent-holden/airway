@@ -152,6 +152,7 @@ pub fn is_airway_sink(name: &str) -> bool {
         || name.starts_with(crate::airplay_video::audio::SINK_PREFIX)
         || name == COMBINE_SINK
         || name == crate::cast::stream::CAST_SINK
+        || name == crate::airplay_video::capture::MIRROR_SINK
 }
 
 /// Waits up to ~3 s for every sink in `names` to exist. PipeWire re-creates

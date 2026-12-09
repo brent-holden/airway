@@ -16,7 +16,7 @@ Written in Rust. The receiver is a from-scratch implementation of the AirPlay mi
 
 ```sh
 sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
-sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.4.1/airway-0.4.1-1.fc45.x86_64.rpm
+sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.4.2/airway-0.4.2-1.fc45.x86_64.rpm
 ```
 
 Airway checks your firewall on startup. If something is blocked, the tray menu says so and offers **Fix firewall…**. Each release also has the source RPM, which you can rebuild for other Fedora versions with `rpmbuild --rebuild` or `mock --rebuild`.
@@ -25,7 +25,7 @@ Airway checks your firewall on startup. If something is blocked, the tray menu s
 
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak install --user https://github.com/brent-holden/airway/releases/download/v0.4.1/airway-0.4.1.flatpak
+flatpak install --user https://github.com/brent-holden/airway/releases/download/v0.4.2/airway-0.4.2.flatpak
 flatpak run io.github.airway.Airway
 ```
 
@@ -35,7 +35,7 @@ In the sandbox Airway uses Avahi and firewalld over D-Bus. It can't change the h
 
 ```sh
 packaging/build-rpm.sh          # builds dist/airway-*.src.rpm and the binary RPM in a clean mock chroot
-sudo dnf install dist/airway-0.4.1-*.x86_64.rpm
+sudo dnf install dist/airway-0.4.2-*.x86_64.rpm
 airway-firewall enable          # open the ports for your local network (uses sudo)
 ```
 
@@ -69,12 +69,12 @@ The RPM requires `libavcodec-freeworld` (or RPM Fusion's `ffmpeg-libs`) and `gst
 
 ## Screen mirroring and audio to Apple TVs
 
-Apple TVs on tvOS 27 refuse older-style AirPlay from a Linux computer, but accept a **paired** AirPlay 2 sender. Click a 🔢 Apple TV in **Send audio to** or **Mirror screen to**. The TV shows a 4-digit code, you type it in once, and Airway remembers the pairing (in `~/.config/airway/appletv-pairings.json`, readable only by you).
+Apple TVs on tvOS 27 refuse older-style AirPlay from a Linux computer, but accept a **paired** AirPlay 2 sender. Click a 🔢 Apple TV in **Send audio to** or **Mirror screen to**. The TV shows a 4-digit code (or, with **Require Password** on, Airway asks for the password), you type it in once, and Airway remembers the pairing (in `~/.config/airway/appletv-pairings.json`, readable only by you).
 
 - **Audio** uses AirPlay 2: Airway creates a PipeWire output for the Apple TV and streams it as encrypted RTP. It works in multi-room like any other speaker.
 - **Mirror screen to** opens GNOME's screen-sharing picker. Your screen (or one window) and your desktop sound go to the TV, with about 2–4 s of delay, as a live HLS stream that the Apple TV plays. Click the TV again to stop. Tested on tvOS 27.2. Modern tvOS needs the AirPlay 2 "play queue" flow (a remote-control stream plus `/command` with `insertPlayQueueItem`), following [pyatv PR #2846](https://github.com/postlund/pyatv/pull/2846).
 
-If the Apple TV has **Require Password** on, Airway asks for its AirPlay password the first time, checks it with the TV, and remembers it.
+If the Apple TV has **Require Password** on (tvOS applies it to every Apple TV in the Home), the TV shows no code: the AirPlay password *is* the pairing code. Airway sees this in the TV's advertisement and asks for the password instead of a PIN, pairs with it, and remembers both. Each new TV asks once; a password saved for one TV is never tried on another.
 
 Pairing is HomeKit-style (SRP-6a, Ed25519, X25519, ChaCha20-Poly1305), compatible with [pyatv](https://github.com/postlund/pyatv). Tested on tvOS 27.2.1 (Apple TV 4K) and tvOS 26.6.1. Firewall: Apple TVs fetch the stream on TCP 8091 and send timing on UDP 7014 (`airway-firewall enable` allows both).
 
@@ -108,7 +108,7 @@ Airway checks for the problems that most often make AirPlay and Chromecast "just
 
 Tray menu:
 
-Selected destinations get a 🟢 on the left (🟡 while connecting), and their AirPlay or Chromecast glyph on the right turns blue or teal. 🔢 means a PIN is needed: click it to pair an Apple TV with the code it shows. 🔒 means an AirPlay password is needed: click it to enter it. ⚠️ means something else is wrong; the warning at the top of the menu and **Show details…** explain what.
+Selected destinations get a 🟢 on the left (🟡 while connecting), and their AirPlay or Chromecast glyph on the right turns blue or teal. 🔢 means a PIN is needed: click it to pair an Apple TV with the code it shows (or its password, if it requires one). 🔒 means an AirPlay password is needed: click it to enter it. ⚠️ means something else is wrong; the warning at the top of the menu and **Show details…** explain what.
 
 - **Send audio to**: tick one or more AirPlay or Chromecast destinations. Several Chromecasts play in sync. If the ones you tick make up a whole Google Home speaker group, Airway casts to the group, which Google keeps in sync itself. Any other combination is synchronised by Airway: each speaker reports its playback position every 2 seconds, Airway works out each speaker's delay, and it brings the slower ones in line by skipping MP3 frames in their feed, which makes them jump ahead without stalling. In testing, two Nest Hubs that started a second apart stayed within about 10 ms of each other. Mixing AirPlay and Chromecast can't be synced; their latencies differ by seconds. Ticking several creates a PipeWire combine-sink. *This computer* puts audio back where it was. Expect latency of about 2 s to AirPlay and 3–5 s to Chromecast; both protocols buffer by design, so this suits music better than video. If someone else starts casting to a Chromecast you're using, Airway drops it and notes why in the menu.
 - **AirPlay receiver**: off by default, so nothing listens on the network until you turn it on. 🟢 means it's listening. While an iPad is mirroring, a window opens:
@@ -173,6 +173,8 @@ cargo run --example airplay_probe                  # which AirPlay speakers acce
 cargo run --example multizone -- "Group name"      # members of a Cast speaker group
 cargo run --example airplay_password_test          # password-protected AirPlay against a stand-in receiver
 cargo run --example mirror_hls_test                # screen-mirroring stream (test pattern) decodes over HTTP
+cargo run --example mirror_keepalive_test          # a kept-alive connection can't outlive a mirroring session
+cargo run --example password_flag_probe            # which AirPlay devices advertise "Require Password"
 cargo run --example fake_ipad -- 127.0.0.1 10 1234 # receiver with a PIN
 ```
 

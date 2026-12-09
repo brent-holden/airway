@@ -229,6 +229,7 @@ impl Conn {
 pub async fn pair_start(addr: SocketAddr, iface: Option<&str>) -> Result<(Conn, PairSetup)> {
     let mut c = Conn::open(addr, iface).await?;
     let r = c.request("POST", "/pair-pin-start", "HTTP/1.1", HKP_HEADERS, Some("application/octet-stream"), &[]).await?;
+    log::info!("pair-pin-start to {addr}: {}", r.status);
     if r.status == 403 || r.status == 470 {
         bail!("the Apple TV refused pairing: set its AirPlay access to \"Anyone on the Same Network\"");
     }
@@ -574,4 +575,16 @@ fn uuid() -> String {
     let _ = openssl::rand::rand_bytes(&mut b);
     let h: String = b.iter().map(|x| format!("{x:02X}")).collect();
     format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
+}
+
+/// AirPlay status flags from the device's unauthenticated `GET /info`
+/// (same value as the mDNS `flags`; 0x80 = "Require Password").
+pub async fn status_flags(addr: SocketAddr, iface: Option<&str>) -> Result<u64> {
+    let mut c = Conn::open(addr, iface).await?;
+    let r = tokio::time::timeout(std::time::Duration::from_secs(3), c.request("GET", "/info", "RTSP/1.0", "", None, &[])).await??;
+    let v = plist::Value::from_reader(std::io::Cursor::new(&r.body))?;
+    v.as_dictionary()
+        .and_then(|d| d.get("statusFlags"))
+        .and_then(plist::Value::as_unsigned_integer)
+        .ok_or_else(|| anyhow::anyhow!("no statusFlags in /info ({})", r.status))
 }

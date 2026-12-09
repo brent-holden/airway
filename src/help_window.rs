@@ -224,7 +224,10 @@ pub fn password(app: &gtk::Application, label: &str, wrong: bool, on_ok: impl Fn
 }
 
 /// PIN prompt for pairing with an Apple TV.
-pub fn pin(app: &gtk::Application, label: &str, on_ok: impl Fn(String) + 'static) {
+/// Pairing code prompt. `password`: None = the TV shows a 4-digit PIN;
+/// Some(wrong) = the TV has "Require Password" on, so its AirPlay password is
+/// the pairing code (tvOS shows no PIN then).
+pub fn pin(app: &gtk::Application, label: &str, password: Option<bool>, on_ok: impl Fn(String) + 'static) {
     let window = gtk::Window::builder()
         .application(app)
         .title(format!("Pair with {label}"))
@@ -240,12 +243,21 @@ pub fn pin(app: &gtk::Application, label: &str, on_ok: impl Fn(String) + 'static
         .margin_end(18)
         .build();
     let hint = gtk::Label::builder()
-        .label(format!("{label} is showing a 4-digit code. Enter it to pair; you only need to do this once."))
+        .label(match password {
+            None => format!("{label} is showing a 4-digit code. Enter it to pair; you only need to do this once."),
+            Some(false) => format!("{label} requires a password. Enter its AirPlay password to pair (or the code, if the TV shows one); you only need to do this once."),
+            Some(true) => format!("That password didn't work. Enter the AirPlay password set on {label}."),
+        })
         .wrap(true)
         .xalign(0.0)
         .build();
-    let entry = gtk::Entry::builder().max_length(8).input_purpose(gtk::InputPurpose::Digits).activates_default(true).build();
-    entry.add_css_class("title-1");
+    let entry = if password.is_some() {
+        gtk::Entry::builder().visibility(false).input_purpose(gtk::InputPurpose::Password).activates_default(true).build()
+    } else {
+        let e = gtk::Entry::builder().max_length(8).input_purpose(gtk::InputPurpose::Digits).activates_default(true).build();
+        e.add_css_class("title-1");
+        e
+    };
     let buttons = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).halign(gtk::Align::End).build();
     let cancel = gtk::Button::with_label("Cancel");
     let ok = gtk::Button::with_label("Pair");
@@ -266,7 +278,7 @@ pub fn pin(app: &gtk::Application, label: &str, on_ok: impl Fn(String) + 'static
     let w = window.downgrade();
     let e = entry.clone();
     ok.connect_clicked(move |_| {
-        let pin: String = e.text().chars().filter(|c| c.is_ascii_digit()).collect();
+        let pin: String = if password.is_some() { e.text().to_string() } else { e.text().chars().filter(|c| c.is_ascii_digit()).collect() };
         if !pin.is_empty() {
             on_ok(pin);
         }

@@ -1,7 +1,7 @@
 %global app_id io.github.airway.Airway
 
 Name:           airway
-Version:        0.4.1
+Version:        0.4.2
 Release:        1%{?dist}
 Summary:        AirPlay/Chromecast audio sender and AirPlay mirroring receiver
 
@@ -115,6 +115,14 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{app_id}.meta
 %{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %changelog
+* Wed Dec 09 2026 Brent Holden - 0.4.2-1
+- Apple TVs with Require Password show no PIN: pair with the AirPlay password
+- Screen mirroring: fix 403/spinner when the TV reuses its connection
+- Screen mirroring: no sound when leftover mirror sinks existed
+- Never save the mirroring sink as the local speakers (laptop lost sound)
+- One Apple TV refusing audio no longer silences the other speakers
+- Faster pairing prompt (asks the TV directly whether it needs a password)
+
 * Wed Dec 09 2026 Brent Holden - 0.4.1-1
 - Apple TVs: one pairing covers audio and mirroring; same icon in both lists
 

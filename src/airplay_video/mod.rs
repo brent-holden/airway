@@ -52,3 +52,20 @@ pub fn device_id(dev: &crate::audio_out::AirPlaySink) -> Option<String> {
 pub fn is_video_device(dev: &crate::audio_out::AirPlaySink) -> bool {
     dev.model.starts_with("AppleTV")
 }
+
+/// True if the AirPlay device advertises "Require Password" (status flag
+/// 0x80). Such Apple TVs show no PIN; the password is the pairing code.
+/// Asks the device directly (fast); falls back to its mDNS advertisement.
+pub async fn password_protected(addr: std::net::SocketAddr, iface: Option<&str>) -> bool {
+    match session::status_flags(addr, iface).await {
+        Ok(f) => return f & 0x80 != 0,
+        Err(e) => log::debug!("GET /info from {addr}: {e:#}"),
+    }
+    let Ok(found) = crate::avahi::browse("_airplay._tcp", std::time::Duration::from_secs(2)).await else { return false };
+    found
+        .iter()
+        .filter(|r| r.addr == addr.ip())
+        .filter_map(|r| r.txt.iter().find(|(k, _)| k == "flags"))
+        .filter_map(|(_, v)| u64::from_str_radix(v.trim_start_matches("0x"), 16).ok())
+        .any(|f| f & 0x80 != 0)
+}

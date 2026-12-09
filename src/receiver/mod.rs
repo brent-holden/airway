@@ -54,7 +54,8 @@ pub enum UiRequest {
     /// Set/change/turn off the receiver PIN.
     ReceiverPin(Option<String>),
     /// Ask for the PIN an Apple TV is showing.
-    AskPin { node: String, label: String },
+    /// `password`: None = PIN on screen; Some(wrong) = AirPlay password is the code.
+    AskPin { node: String, label: String, password: Option<bool> },
     /// Ask for an AirPlay speaker's password.
     AskPassword { node: String, label: String, wrong: bool },
     /// Controller finished shutting down; quit the GTK app.

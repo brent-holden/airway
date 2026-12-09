@@ -204,6 +204,12 @@ impl Mirror {
     }
 
     pub fn stop(self) {
+        drop(self);
+    }
+}
+
+impl Drop for Mirror {
+    fn drop(&mut self) {
         let _ = self.pipeline.set_state(gst::State::Null);
         self.http.abort();
         let _ = std::fs::remove_dir_all(&self.dir);
@@ -211,13 +217,21 @@ impl Mirror {
 }
 
 async fn serve(listener: TcpListener, dir: PathBuf, token: String, allowed: Arc<Mutex<Option<IpAddr>>>) {
+    // Connections live in this set so that stopping the server (aborting this
+    // task) also closes them. The Apple TV keeps its HTTP connection alive
+    // across sessions; a stale handler would answer the next session's
+    // requests with the old token (403).
+    let mut conns = tokio::task::JoinSet::new();
     loop {
-        let Ok((sock, peer)) = listener.accept().await else { continue };
+        let (sock, peer) = tokio::select! {
+            r = listener.accept() => match r { Ok(v) => v, Err(_) => continue },
+            Some(_) = conns.join_next(), if !conns.is_empty() => continue,
+        };
         let ip = peer.ip().to_canonical();
         let ok = *allowed.lock().unwrap() == Some(ip) || ip.is_loopback();
         log::info!("mirror stream: connection from {ip}{}", if ok { "" } else { " (not allowed)" });
         let (dir, token) = (dir.clone(), token.clone());
-        tokio::spawn(async move {
+        conns.spawn(async move {
             if let Err(e) = handle(sock, ok, &dir, &token, ip).await {
                 log::debug!("mirror stream client {ip}: {e}");
             }

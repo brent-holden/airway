@@ -67,7 +67,9 @@ struct Controller {
     /// AirPlay nodes known to require a password.
     needs_password: std::collections::HashSet<String>,
     pairings: Pairings,
-    pending_pair: Option<(String, session::Conn, hap::PairSetup, AfterPair)>,
+    /// Pairing in progress: node, connection, state, what next, and whether the
+    /// code is the TV's AirPlay password (true) or an on-screen PIN.
+    pending_pair: Option<(String, session::Conn, hap::PairSetup, AfterPair, bool)>,
     mirror: Option<MirrorState>,
     /// AirPlay node -> paired AirPlay 2 audio stream (Apple TVs).
     ap2: std::collections::HashMap<String, airplay_video::audio::Ap2Sink>,
@@ -138,12 +140,20 @@ impl Controller {
         let nodes = std::mem::take(&mut airplay);
         self.view.audio_error = None;
         let mut sinks = match self.airplay_sinks(&nodes).await {
-            Ok(s) => s,
+            Ok((s, failed)) => {
+                if !failed.is_empty() {
+                    let why: Vec<&str> = failed.iter().map(|(_, w)| w.as_str()).collect();
+                    log::error!("AirPlay: {}", why.join("; "));
+                    self.view.audio_error = Some(why.join("; "));
+                    applied.retain(|n| !failed.iter().any(|(f, _)| f == n));
+                }
+                s
+            }
             Err(e) => {
                 log::error!("AirPlay password sink: {e:#}");
                 self.view.audio_error = Some(format!("{e:#}"));
-                applied.retain(|n| !self.needs_password.contains(n));
-                nodes.iter().filter(|n| !self.needs_password.contains(*n)).cloned().collect()
+                applied.retain(|n| !self.needs_password.contains(n) && !self.is_paired_tv(n));
+                nodes.iter().filter(|n| !self.needs_password.contains(*n) && !self.is_paired_tv(n)).cloned().collect()
             }
         };
         if !casts.is_empty() {
@@ -409,21 +419,15 @@ impl Controller {
             }
             Command::StopMirror => self.stop_mirror().await,
             Command::SubmitPin { node, pin } => {
-                if let Some((n, conn, ps, then)) = self.pending_pair.take() {
+                if let Some((n, conn, ps, then, by_password)) = self.pending_pair.take() {
                     if n == node {
                         match session::pair_finish(conn, ps, &pin).await {
-                            Ok(cred) => {
-                                let dev = self.view.devices.iter().find(|d| d.node == node).cloned();
-                                if let Some(id) = dev.as_ref().and_then(airplay_video::device_id) {
-                                    log::info!("paired with {}", dev.as_ref().unwrap().label);
-                                    self.pairings.set(&id, Some(cred));
+                            Ok(cred) => return self.paired(node, cred, by_password.then_some(pin), then).await,
+                            Err(e) if by_password => {
+                                log::warn!("pairing with password: {e:#}");
+                                if let Err(e) = self.ask_pairing_code(node, then, true, true).await {
+                                    self.view.audio_error = Some(format!("Pairing failed: {e:#}"));
                                 }
-                                self.view.refused.remove(&node);
-                                self.refresh_issues().await;
-                                return match then {
-                                    AfterPair::Mirror => Box::pin(self.command(Command::MirrorTo(node))).await,
-                                    AfterPair::Audio => Box::pin(self.command(Command::ToggleTarget(node))).await,
-                                };
                             }
                             Err(e) => {
                                 log::warn!("pairing: {e:#}");
@@ -505,13 +509,66 @@ impl Controller {
         Ok((dev.clone(), std::net::SocketAddr::new(ip, dev.port), iface, id))
     }
 
-    /// Asks the Apple TV to show a PIN and prompts for it.
+    /// Pairs with an Apple TV. Normally it shows a PIN to type in; with
+    /// "Require Password" on, tvOS shows nothing and the AirPlay password is
+    /// the pairing code instead, so saved passwords are tried first.
     async fn begin_pairing(&mut self, node: String, then: AfterPair) -> Result<()> {
         let (dev, addr, iface, _) = self.tv(&node)?;
+        let by_password = airplay_video::password_protected(addr, iface.as_deref()).await;
+        log::info!(
+            "pairing with {} at {addr} (via {}){}",
+            dev.label,
+            iface.as_deref().unwrap_or("default route"),
+            if by_password { ", using its password" } else { "" }
+        );
+        if by_password {
+            for pw in self.candidate_passwords(&dev) {
+                let (conn, ps) = session::pair_start(addr, iface.as_deref()).await?;
+                if let Ok(cred) = session::pair_finish(conn, ps, &pw).await {
+                    log::info!("{} accepted a saved AirPlay password for pairing", dev.label);
+                    Box::pin(self.paired(node, cred, Some(pw), then)).await;
+                    return Ok(());
+                }
+            }
+        }
+        self.ask_pairing_code(node, then, by_password, false).await
+    }
+
+    /// Starts pair-setup and asks the user for the code (PIN or password).
+    async fn ask_pairing_code(&mut self, node: String, then: AfterPair, by_password: bool, wrong: bool) -> Result<()> {
+        let (dev, addr, iface, _) = self.tv(&node)?;
         let (conn, ps) = session::pair_start(addr, iface.as_deref()).await?;
-        self.pending_pair = Some((node.clone(), conn, ps, then));
-        let _ = self.ui.send(UiRequest::AskPin { node, label: dev.label.clone() }).await;
+        self.pending_pair = Some((node.clone(), conn, ps, then, by_password));
+        let password = by_password.then_some(wrong);
+        let _ = self.ui.send(UiRequest::AskPin { node, label: dev.label.clone(), password }).await;
         Ok(())
+    }
+
+    /// Saved password worth trying for pairing: only this TV's own (e.g.
+    /// after "Forget pairing"). A new TV always asks; passwords aren't tried
+    /// on other devices without the user saying so.
+    fn candidate_passwords(&self, dev: &audio_out::AirPlaySink) -> Vec<String> {
+        self.saved_password(dev).into_iter().collect()
+    }
+
+    /// Stores a new pairing (and the password that made it) and carries on.
+    async fn paired(&mut self, node: String, cred: hap::Credentials, password: Option<String>, then: AfterPair) -> bool {
+        let dev = self.view.devices.iter().find(|d| d.node == node).cloned();
+        if let Some(dev) = &dev {
+            if let Some(id) = airplay_video::device_id(dev) {
+                log::info!("paired with {}", dev.label);
+                self.pairings.set(&id, Some(cred));
+            }
+            if let (Some(pw), Some(name)) = (password, dev.args.as_ref().and_then(raop_password::raop_name)) {
+                self.passwords.set(&name, Some(pw));
+            }
+        }
+        self.view.refused.remove(&node);
+        self.refresh_issues().await;
+        match then {
+            AfterPair::Mirror => Box::pin(self.command(Command::MirrorTo(node))).await,
+            AfterPair::Audio => Box::pin(self.command(Command::ToggleTarget(node))).await,
+        }
     }
 
     /// Starts mirroring to an Apple TV (pairing first if needed).
@@ -531,7 +588,10 @@ impl Controller {
             self.cfg.screen_restore_token = restore;
             self.cfg.save();
         }
-        // Desktop audio goes to the TV with the picture.
+        // Desktop audio goes to the TV with the picture. Clear leftovers first
+        // (e.g. from a crash): with duplicates, audio and the encoder can end
+        // up on different sinks and the TV gets no sound.
+        unload_mirror_sinks().await;
         let _ = audio_out::pactl(&[
             "load-module",
             "module-null-sink",
@@ -575,13 +635,8 @@ impl Controller {
     }
 
     async fn restore_after_mirror(&mut self, prev: Vec<String>) {
-        let mods = audio_out::pactl(&["list", "short", "modules"]).await.unwrap_or_default();
         self.set_targets(prev).await;
-        for l in mods.lines().filter(|l| l.contains(&format!("sink_name={}", capture::MIRROR_SINK))) {
-            if let Some(id) = l.split_whitespace().next() {
-                let _ = audio_out::pactl(&["unload-module", id]).await;
-            }
-        }
+        unload_mirror_sinks().await;
     }
 
     async fn stop_mirror(&mut self) {
@@ -612,7 +667,8 @@ impl Controller {
 
     /// Sink names to route to for the selected AirPlay nodes, starting
     /// password-enabled sinks where needed and stopping unused ones.
-    async fn airplay_sinks(&mut self, nodes: &[String]) -> Result<Vec<String>> {
+    /// Returns the sinks to route to, and the nodes that couldn't start with why.
+    async fn airplay_sinks(&mut self, nodes: &[String]) -> Result<(Vec<String>, Vec<(String, String)>)> {
         self.pw_sinks.retain(|node, s| nodes.contains(node) && s.alive());
         // Paired Apple TVs no longer selected (or dead) are torn down.
         let gone: Vec<String> = self.ap2.iter().filter(|(n, s)| !nodes.contains(n) || !s.alive()).map(|(n, _)| n.clone()).collect();
@@ -622,6 +678,7 @@ impl Controller {
             }
         }
         let mut out = vec![];
+        let mut failed: Vec<(String, String)> = vec![];
         for node in nodes {
             if let Some(s) = self.ap2.get(node) {
                 out.push(s.sink.clone());
@@ -634,12 +691,16 @@ impl Controller {
                 let sink = match airplay_video::audio::Ap2Sink::start(addr, iface.as_deref(), &cred, &id, &dev.label, &self.cfg.receiver_name, pw.as_deref()).await {
                     Ok(s) => s,
                     Err(e) => {
+                        // Skip just this TV (its plain RAOP sink would be refused
+                        // too) and keep the other destinations playing.
                         if let Some(p) = e.downcast_ref::<session::PasswordRequired>() {
                             let wrong = p.wrong;
                             self.ask_password(node, &dev.label, wrong, AfterPair::Audio).await;
-                            anyhow::bail!("{} needs its AirPlay password", dev.label);
+                            failed.push((node.clone(), format!("{} needs its AirPlay password", dev.label)));
+                        } else {
+                            failed.push((node.clone(), format!("{}: {e:#}", dev.label)));
                         }
-                        anyhow::bail!("{}: {e:#}", dev.label);
+                        continue;
                     }
                 };
                 // Give PipeWire a moment to publish the new sink.
@@ -665,7 +726,7 @@ impl Controller {
             out.push(sink.node.clone());
             self.pw_sinks.insert(node.clone(), sink);
         }
-        Ok(out)
+        Ok((out, failed))
     }
 
     /// Re-run firewall/routing diagnosis and fold in refused AirPlay speakers.
@@ -831,6 +892,14 @@ async fn controller(
         ap2: Default::default(),
         after_password: None,
     };
+
+    // Leftovers from a crash or kill mid-mirror; and never treat one of our
+    // own sinks as the local speakers (older versions could save that).
+    unload_mirror_sinks().await;
+    if c.cfg.local_sink.as_deref().is_some_and(audio_out::is_airway_sink) {
+        c.cfg.local_sink = None;
+        c.cfg.save();
+    }
 
     if let Err(e) = audio_out::ensure_discovery().await {
         log::warn!("AirPlay speaker discovery unavailable: {e:#}");
@@ -1046,9 +1115,9 @@ fn main() -> Result<()> {
                         }, recheck);
                     }
                     UiRequest::ShowAbout => help_window::about(&app),
-                    UiRequest::AskPin { node, label } => {
+                    UiRequest::AskPin { node, label, password } => {
                         let tx = cmd_tx.clone();
-                        help_window::pin(&app, &label, move |pin| {
+                        help_window::pin(&app, &label, password, move |pin| {
                             let _ = tx.send(Command::SubmitPin { node: node.clone(), pin });
                         });
                     }
@@ -1084,4 +1153,14 @@ fn main() -> Result<()> {
     let _ = app.run_with_args(&[] as &[&str]);
     rt.shutdown_timeout(std::time::Duration::from_secs(2));
     Ok(())
+}
+
+/// Removes every screen-mirroring null sink (ours, current or left over).
+async fn unload_mirror_sinks() {
+    let mods = audio_out::pactl(&["list", "short", "modules"]).await.unwrap_or_default();
+    for l in mods.lines().filter(|l| l.contains(&format!("sink_name={}", capture::MIRROR_SINK))) {
+        if let Some(id) = l.split_whitespace().next() {
+            let _ = audio_out::pactl(&["unload-module", id]).await;
+        }
+    }
 }

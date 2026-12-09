@@ -1,6 +1,6 @@
 [package]
 name = "airway"
-version = "0.4.1"
+version = "0.4.2"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "AirPlay audio sender + AirPlay screen-mirroring receiver for Linux desktops"
