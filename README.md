@@ -66,6 +66,7 @@ Everything happens in the tray menu.
 | 🟡 | connecting |
 | 🔢 | an Apple TV that hasn't been paired yet; click it, and type in the code the TV shows |
 | 🔒 | needs an AirPlay password: a password-protected speaker, or an Apple TV with *Require Password* that hasn't been paired yet; click it to enter the password |
+| 🛑 | at the top of the menu: the firewall blocks something; **Fix firewall…** opens the ports |
 | ⚠️ | something else is wrong; the warning at the top of the menu and **Show details…** explain what |
 
 Each destination also shows an AirPlay or Chromecast glyph on the right, which lights up when it's in use.

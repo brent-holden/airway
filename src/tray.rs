@@ -214,8 +214,11 @@ impl ksni::Tray for Tray {
         let v = &self.view;
         let mut m = vec![];
         if !v.issues.is_empty() {
+            // 🛑 for firewall blocks (things can't work until fixed, and
+            // "Fix firewall…" below fixes them); ⚠️ for everything else.
             for i in &v.issues {
-                m.push(label(format!("⚠ {}", i.title)));
+                let mark = if i.fix == crate::diagnose::Fix::Firewall { "\u{1f6d1}" } else { "\u{26a0}\u{fe0f}" };
+                m.push(label(format!("{mark} {}", i.title)));
             }
             if v.issues.iter().any(|i| i.fix == crate::diagnose::Fix::Firewall) {
                 if v.fixing_firewall {
