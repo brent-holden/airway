@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.github.airway.Airway</id>
+  <id>io.github.brent_holden.Airway</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <name>Airway</name>
@@ -14,12 +14,15 @@
       <li>Act as an AirPlay screen-mirroring receiver for iPad and iPhone</li>
     </ul>
   </description>
-  <developer id="io.github.airway">
+  <developer id="io.github.brent_holden">
     <name>Airway contributors</name>
   </developer>
   <url type="homepage">https://github.com/brent-holden/airway</url>
   <url type="bugtracker">https://github.com/brent-holden/airway/issues</url>
-  <launchable type="desktop-id">io.github.airway.Airway.desktop</launchable>
+  <replaces>
+    <id>io.github.airway.Airway</id>
+  </replaces>
+  <launchable type="desktop-id">io.github.brent_holden.Airway.desktop</launchable>
   <categories>
     <category>AudioVideo</category>
     <category>Network</category>
@@ -32,7 +35,7 @@
   <content_rating type="oars-1.1"/>
   <releases>
     <release version="0.4.2" date="2026-12-09">
-      <description><p>Pair password-protected Apple TVs with their password; screen-mirroring and audio-routing fixes.</p></description>
+      <description><p>Pair password-protected Apple TVs with their password; screen-mirroring and audio-routing fixes. The app ID is now io.github.brent_holden.Airway.</p></description>
     </release>
     <release version="0.4.1" date="2026-12-09">
       <description><p>Apple TVs: one pairing covers audio and screen mirroring.</p></description>

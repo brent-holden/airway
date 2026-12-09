@@ -28,7 +28,15 @@ No RPM Fusion needed: the GNOME runtime's codec extensions provide H.264, AAC an
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 flatpak install --user https://github.com/brent-holden/airway/releases/download/v0.4.2/airway-0.4.2.flatpak
-flatpak run io.github.airway.Airway
+flatpak run io.github.brent_holden.Airway
+```
+
+**Upgrading from a Flatpak older than 0.4.2:** the app ID changed from `io.github.airway.Airway`. Copy your settings and pairings across, then remove the old app:
+
+```sh
+mkdir -p ~/.var/app/io.github.brent_holden.Airway
+cp -a ~/.var/app/io.github.airway.Airway/{config,data} ~/.var/app/io.github.brent_holden.Airway/
+flatpak uninstall --user io.github.airway.Airway
 ```
 
 The sandboxed app can't change your firewall. If something is blocked, **Show details…** in the tray menu gives you a command to paste into a terminal.

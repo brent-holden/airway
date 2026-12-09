@@ -1,4 +1,4 @@
-%global app_id io.github.airway.Airway
+%global app_id io.github.brent_holden.Airway
 
 Name:           airway
 Version:        0.4.2
@@ -122,6 +122,7 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{app_id}.meta
 - Never save the mirroring sink as the local speakers (laptop lost sound)
 - One Apple TV refusing audio no longer silences the other speakers
 - Faster pairing prompt (asks the TV directly whether it needs a password)
+- App ID is now io.github.brent_holden.Airway (was io.github.airway.Airway)
 
 * Wed Dec 09 2026 Brent Holden - 0.4.1-1
 - Apple TVs: one pairing covers audio and mirroring; same icon in both lists

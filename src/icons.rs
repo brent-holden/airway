@@ -5,18 +5,18 @@
 
 use std::path::PathBuf;
 
-pub const IDLE: &str = "io.github.airway.Airway-idle-symbolic";
-pub const AUDIO: &str = "io.github.airway.Airway-audio-symbolic";
-pub const MIRRORING: &str = "io.github.airway.Airway-mirroring-symbolic";
-pub const AIRPLAY: &str = "io.github.airway.Airway-airplay-symbolic";
-pub const CHROMECAST: &str = "io.github.airway.Airway-chromecast-symbolic";
+pub const IDLE: &str = "io.github.brent_holden.Airway-idle-symbolic";
+pub const AUDIO: &str = "io.github.brent_holden.Airway-audio-symbolic";
+pub const MIRRORING: &str = "io.github.brent_holden.Airway-mirroring-symbolic";
+pub const AIRPLAY: &str = "io.github.brent_holden.Airway-airplay-symbolic";
+pub const CHROMECAST: &str = "io.github.brent_holden.Airway-chromecast-symbolic";
 
 const ICONS: &[(&str, &str)] = &[
-    (IDLE, include_str!("../data/icons/io.github.airway.Airway-idle-symbolic.svg")),
-    (AUDIO, include_str!("../data/icons/io.github.airway.Airway-audio-symbolic.svg")),
-    (MIRRORING, include_str!("../data/icons/io.github.airway.Airway-mirroring-symbolic.svg")),
-    (AIRPLAY, include_str!("../data/icons/io.github.airway.Airway-airplay-symbolic.svg")),
-    (CHROMECAST, include_str!("../data/icons/io.github.airway.Airway-chromecast-symbolic.svg")),
+    (IDLE, include_str!("../data/icons/io.github.brent_holden.Airway-idle-symbolic.svg")),
+    (AUDIO, include_str!("../data/icons/io.github.brent_holden.Airway-audio-symbolic.svg")),
+    (MIRRORING, include_str!("../data/icons/io.github.brent_holden.Airway-mirroring-symbolic.svg")),
+    (AIRPLAY, include_str!("../data/icons/io.github.brent_holden.Airway-airplay-symbolic.svg")),
+    (CHROMECAST, include_str!("../data/icons/io.github.brent_holden.Airway-chromecast-symbolic.svg")),
 ];
 
 /// Flat directory handed to the tray host as IconThemePath.

@@ -14,9 +14,15 @@ use std::path::PathBuf;
 use tokio::sync::mpsc;
 use tray::{Command, Tray, View};
 
-const APP_ID: &str = "io.github.airway.Airway";
+const APP_ID: &str = "io.github.brent_holden.Airway";
+/// App ID before 0.4.2 (not a domain this project controls).
+const OLD_APP_ID: &str = "io.github.airway.Airway";
 
 fn autostart_path() -> PathBuf {
+    autostart_path_for(APP_ID)
+}
+
+fn autostart_path_for(app_id: &str) -> PathBuf {
     // In a Flatpak, XDG_CONFIG_HOME points inside the sandbox; autostart
     // entries must go to the host's ~/.config/autostart (granted via
     // --filesystem=xdg-config/autostart:create).
@@ -25,7 +31,18 @@ fn autostart_path() -> PathBuf {
     } else {
         dirs::config_dir().unwrap_or_default()
     };
-    base.join("autostart").join(format!("{APP_ID}.desktop"))
+    base.join("autostart").join(format!("{app_id}.desktop"))
+}
+
+/// Carries "start at login" over from the old app ID.
+fn migrate_autostart() {
+    let old = autostart_path_for(OLD_APP_ID);
+    if old.exists() {
+        let _ = std::fs::remove_file(&old);
+        if let Err(e) = set_autostart(true) {
+            log::warn!("moving the start-at-login entry: {e:#}");
+        }
+    }
 }
 
 fn set_autostart(on: bool) -> Result<()> {
@@ -866,6 +883,7 @@ async fn controller(
     let cfg = Config::load();
     let (events_tx, mut events_rx) = mpsc::unbounded_channel();
     let (cast_tx, mut cast_rx) = mpsc::unbounded_channel();
+    migrate_autostart();
     let mut c = Controller {
         view: View {
             receiver_name: cfg.receiver_name.clone(),

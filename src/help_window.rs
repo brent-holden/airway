@@ -96,7 +96,7 @@ pub fn about(app: &gtk::Application) {
         .program_name("Airway")
         .version(env!("CARGO_PKG_VERSION"))
         .comments("Send desktop audio to AirPlay and Chromecast speakers, and mirror an iPad or iPhone to this computer.")
-        .logo_icon_name("io.github.airway.Airway")
+        .logo_icon_name("io.github.brent_holden.Airway")
         .website("https://github.com/brent-holden/airway")
         .website_label("github.com/brent-holden/airway")
         .license_type(gtk::License::Gpl30)

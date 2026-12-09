@@ -1,4 +1,4 @@
-app-id: io.github.airway.Airway
+app-id: io.github.brent_holden.Airway
 runtime: org.gnome.Platform
 runtime-version: '51'
 sdk: org.gnome.Sdk
@@ -45,10 +45,10 @@ modules:
         TOML
       - cargo build --release --offline --locked
       - install -Dm755 target/release/airway /app/bin/airway
-      - install -Dm644 data/io.github.airway.Airway.desktop /app/share/applications/io.github.airway.Airway.desktop
-      - install -Dm644 data/io.github.airway.Airway.metainfo.xml /app/share/metainfo/io.github.airway.Airway.metainfo.xml
-      - install -Dm644 data/io.github.airway.Airway.svg /app/share/icons/hicolor/scalable/apps/io.github.airway.Airway.svg
-      - for f in data/icons/io.github.airway.Airway-*-symbolic.svg; do install -Dm644 "$f" /app/share/icons/hicolor/scalable/status/$(basename "$f"); done
+      - install -Dm644 data/io.github.brent_holden.Airway.desktop /app/share/applications/io.github.brent_holden.Airway.desktop
+      - install -Dm644 data/io.github.brent_holden.Airway.metainfo.xml /app/share/metainfo/io.github.brent_holden.Airway.metainfo.xml
+      - install -Dm644 data/io.github.brent_holden.Airway.svg /app/share/icons/hicolor/scalable/apps/io.github.brent_holden.Airway.svg
+      - for f in data/icons/io.github.brent_holden.Airway-*-symbolic.svg; do install -Dm644 "$f" /app/share/icons/hicolor/scalable/status/$(basename "$f"); done
     sources:
       - type: dir
         path: ../..
