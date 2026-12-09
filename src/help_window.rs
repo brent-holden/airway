@@ -95,7 +95,7 @@ pub fn about(app: &gtk::Application) {
     let about = gtk::AboutDialog::builder()
         .program_name("Airway")
         .version(env!("CARGO_PKG_VERSION"))
-        .comments("Send desktop audio to AirPlay and Chromecast speakers, and mirror an iPad or iPhone to this computer.")
+        .comments("Play your desktop audio on AirPlay and Chromecast speakers, mirror your screen to an Apple TV, and show an iPad or iPhone's screen on this computer.")
         .logo_icon_name("io.github.brent_holden.Airway")
         .website("https://github.com/brent-holden/airway")
         .website_label("github.com/brent-holden/airway")

@@ -4,13 +4,14 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <name>Airway</name>
-  <summary>Send audio to AirPlay and Chromecast speakers, and mirror an iPad</summary>
+  <summary>AirPlay and Chromecast for your Linux desktop</summary>
   <description>
     <p>Airway is a tray app for the Linux desktop that connects it to the speakers and screens around your home.</p>
     <ul>
       <li>Send desktop audio to AirPlay speakers, Apple TVs and HomePods</li>
       <li>Send desktop audio to Chromecast, Google/Nest speakers and speaker groups</li>
       <li>Play to several speakers at once, mixing AirPlay and Chromecast</li>
+      <li>Mirror your screen or a single window to an Apple TV, with sound</li>
       <li>Act as an AirPlay screen-mirroring receiver for iPad and iPhone</li>
     </ul>
   </description>

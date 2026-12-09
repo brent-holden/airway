@@ -3,7 +3,7 @@
 Name:           airway
 Version:        0.4.3
 Release:        1%{?dist}
-Summary:        AirPlay/Chromecast audio sender and AirPlay mirroring receiver
+Summary:        AirPlay and Chromecast for your Linux desktop
 
 # Airway: GPL-3.0-or-later. Bundled FairPlay code: playfair (GPL-3.0) and
 # UxPlay fairplay/fairplay_v2 (LGPL-2.1-or-later).
@@ -72,6 +72,7 @@ Airway is a tray app for Linux desktops that:
 - sends desktop audio to AirPlay speakers, Apple TVs and HomePods,
 - sends desktop audio to Chromecast and Google/Nest speakers and groups,
 - plays to several speakers at once, mixing AirPlay and Chromecast,
+- mirrors your screen or a single window to an Apple TV, with sound,
 - acts as an AirPlay screen-mirroring receiver for iPad and iPhone.
 
 Screen mirroring needs codecs from RPM Fusion: without them, mirroring from

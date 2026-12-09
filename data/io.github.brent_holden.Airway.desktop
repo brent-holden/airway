@@ -2,7 +2,7 @@
 Type=Application
 Name=Airway
 GenericName=AirPlay
-Comment=Send audio to AirPlay and Chromecast speakers, and mirror an iPad or iPhone to this computer
+Comment=AirPlay and Chromecast for your Linux desktop
 Exec=airway
 Icon=io.github.brent_holden.Airway
 Terminal=false
