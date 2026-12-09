@@ -179,7 +179,17 @@ pub struct Mirror {
     http: JoinHandle<()>,
     pub token: String,
     allowed: Arc<Mutex<Option<IpAddr>>>,
+    stats: Arc<Stats>,
     _cast: Option<ScreenCast>,
+}
+
+/// What the TV has fetched, to tell "playing" from "can't reach us".
+#[derive(Default)]
+pub struct Stats {
+    /// The TV opened a connection to the stream server.
+    pub connected: std::sync::atomic::AtomicBool,
+    /// Video segments served to it.
+    pub segments: std::sync::atomic::AtomicU64,
 }
 
 impl Mirror {
@@ -230,8 +240,15 @@ impl Mirror {
         sock.bind(SocketAddr::new(IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED), HLS_PORT))
             .with_context(|| format!("binding HTTP port {HLS_PORT}"))?;
         let listener = sock.listen(16)?;
-        let http = tokio::spawn(serve(listener, dir.clone(), token.clone(), allowed.clone()));
-        Ok(Self { pipeline, dir, http, token, allowed, _cast: cast })
+        let stats: Arc<Stats> = Default::default();
+        let http = tokio::spawn(serve(listener, dir.clone(), token.clone(), allowed.clone(), stats.clone()));
+        Ok(Self { pipeline, dir, http, token, allowed, stats, _cast: cast })
+    }
+
+    /// Whether the TV has connected, and how many video segments it fetched.
+    pub fn fetched(&self) -> (bool, u64) {
+        use std::sync::atomic::Ordering::Relaxed;
+        (self.stats.connected.load(Relaxed), self.stats.segments.load(Relaxed))
     }
 
     /// Lets `device` fetch the stream and returns the playlist URL.
@@ -277,7 +294,7 @@ impl Drop for Mirror {
     }
 }
 
-async fn serve(listener: TcpListener, dir: PathBuf, token: String, allowed: Arc<Mutex<Option<IpAddr>>>) {
+async fn serve(listener: TcpListener, dir: PathBuf, token: String, allowed: Arc<Mutex<Option<IpAddr>>>, stats: Arc<Stats>) {
     // Connections live in this set so that stopping the server (aborting this
     // task) also closes them. The Apple TV keeps its HTTP connection alive
     // across sessions; a stale handler would answer the next session's
@@ -291,16 +308,19 @@ async fn serve(listener: TcpListener, dir: PathBuf, token: String, allowed: Arc<
         let ip = peer.ip().to_canonical();
         let ok = *allowed.lock().unwrap() == Some(ip) || ip.is_loopback();
         log::info!("mirror stream: connection from {ip}{}", if ok { "" } else { " (not allowed)" });
-        let (dir, token) = (dir.clone(), token.clone());
+        if ok {
+            stats.connected.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        let (dir, token, stats) = (dir.clone(), token.clone(), stats.clone());
         conns.spawn(async move {
-            if let Err(e) = handle(sock, ok, &dir, &token, ip).await {
+            if let Err(e) = handle(sock, ok, &dir, &token, ip, &stats).await {
                 log::debug!("mirror stream client {ip}: {e}");
             }
         });
     }
 }
 
-async fn handle(mut sock: TcpStream, allowed: bool, dir: &std::path::Path, token: &str, ip: IpAddr) -> Result<()> {
+async fn handle(mut sock: TcpStream, allowed: bool, dir: &std::path::Path, token: &str, ip: IpAddr, stats: &Stats) -> Result<()> {
     // Keep-alive: AVPlayer reuses the connection for playlist + segments.
     let mut buf = vec![];
     loop {
@@ -330,6 +350,9 @@ async fn handle(mut sock: TcpStream, allowed: bool, dir: &std::path::Path, token
                     } else {
                         "video/mp2t"
                     };
+                    if f.ends_with(".ts") {
+                        stats.segments.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
                     ("200 OK", ct, b)
                 }
                 Err(_) => ("404 Not Found", "text/plain", vec![]),

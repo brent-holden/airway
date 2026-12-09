@@ -56,6 +56,10 @@ pub struct View {
     pub cast_playing: std::collections::HashSet<String>,
     /// Apple TV node being mirrored to, and whether it's playing yet.
     pub mirroring: Option<(String, bool)>,
+    /// Apple TV whose last mirroring attempt failed (🔴 until retried).
+    pub mirror_failed: Option<String>,
+    /// Destinations whose last attempt failed (🔴 until retried).
+    pub failed: std::collections::HashSet<String>,
     /// AirPlay nodes that need a PIN first (unpaired Apple TVs).
     pub needs_pin: std::collections::HashSet<String>,
     /// AirPlay nodes that need a password first.
@@ -120,6 +124,8 @@ enum Light {
     Password,
     /// Something else is wrong (see the details at the top).
     Blocked,
+    /// Tried and failed (the reason is shown at the top of the menu).
+    Failed,
 }
 
 impl Light {
@@ -130,6 +136,7 @@ impl Light {
             Light::Pin => "🔢",
             Light::Password => "🔒",
             Light::Blocked => "\u{26a0}\u{fe0f}",
+            Light::Failed => "🔴",
             // Unselected: blank space the width of an emoji so names align.
             Light::Off => "\u{2003}\u{2009}",
         }
@@ -237,6 +244,7 @@ impl ksni::Tray for Tray {
         let item = |(name, icon, key): (String, &'static str, String)| {
             let selected = v.targets.contains(&key);
             let (light, name) = match v.refused.get(&key) {
+                _ if !selected && v.failed.contains(&key) => (Light::Failed, name),
                 _ if !selected && v.needs_password.contains(&key) => (Light::Password, name),
                 _ if !selected && v.needs_pin.contains(&key) => (Light::Pin, name),
                 Some(_) if !selected => (Light::Blocked, name),
@@ -274,6 +282,7 @@ impl ksni::Tray for Tray {
                 let light = match &v.mirroring {
                     Some((n, true)) if *n == d.node => Light::On,
                     Some((n, false)) if *n == d.node => Light::Connecting,
+                    _ if v.mirror_failed.as_deref() == Some(d.node.as_str()) => Light::Failed,
                     // (Audio "refused" doesn't apply: video uses pairing.)
                     _ if v.unpaired_tvs.contains(&d.node) && v.needs_password.contains(&d.node) => Light::Password,
                     _ if v.unpaired_tvs.contains(&d.node) => Light::Pin,

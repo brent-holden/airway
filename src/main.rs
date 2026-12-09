@@ -163,7 +163,15 @@ struct MirrorState {
     capture: capture::Mirror,
     session: session::PlaySession,
     prev_targets: Vec<String>,
+    node: String,
+    label: String,
+    started: std::time::Instant,
+    /// The TV fetched video and reported playing (🟢); until then 🟡.
+    confirmed: bool,
 }
+
+/// How long the TV gets to fetch the stream and start playing.
+const MIRROR_CONFIRM: std::time::Duration = std::time::Duration::from_secs(15);
 
 impl Controller {
     async fn start_receiver(&mut self) {
@@ -217,6 +225,9 @@ impl Controller {
         self.view.audio_error = None;
         let mut sinks = match self.airplay_sinks(&nodes).await {
             Ok((s, failed)) => {
+                for (n, _) in &failed {
+                    self.view.failed.insert(n.clone());
+                }
                 if !failed.is_empty() {
                     let why: Vec<&str> = failed.iter().map(|(_, w)| w.as_str()).collect();
                     log::error!("AirPlay: {}", why.join("; "));
@@ -308,6 +319,8 @@ impl Controller {
     async fn command(&mut self, c: Command) -> bool {
         match c {
             Command::ToggleTarget(node) => {
+                // A retry clears the 🔴 from the last attempt.
+                self.view.failed.remove(&node);
                 let mut t = self.view.targets.clone();
                 if let Some(i) = t.iter().position(|n| *n == node) {
                     t.remove(i);
@@ -658,6 +671,7 @@ impl Controller {
         };
 
         self.view.mirroring = Some((node.clone(), false));
+        self.view.mirror_failed = None;
         self.push_view().await;
         let cast = capture::pick_screen().await?;
         // Desktop audio goes to the TV with the picture. Clear leftovers first
@@ -694,9 +708,56 @@ impl Controller {
                 return Err(e);
             }
         };
-        self.mirror = Some(MirrorState { capture: cap, session: sess, prev_targets });
-        self.view.mirroring = Some((node, true));
+        // Stay 🟡 until the TV has actually fetched video and is playing
+        // (checked every tick); "accepted the request" isn't "working".
+        self.mirror = Some(MirrorState {
+            capture: cap,
+            session: sess,
+            prev_targets,
+            node: node.clone(),
+            label: dev.label.clone(),
+            started: std::time::Instant::now(),
+            confirmed: false,
+        });
+        self.view.mirroring = Some((node, false));
         Ok(())
+    }
+
+    /// 🟡 → 🟢 once the TV has fetched video and reports playing; 🔴 with
+    /// the reason if that hasn't happened within MIRROR_CONFIRM.
+    async fn check_mirror(&mut self) {
+        let firewall_blocked = self.view.issues.iter().any(|i| i.fix == diagnose::Fix::Firewall);
+        let Some(m) = self.mirror.as_mut() else { return };
+        if m.confirmed {
+            return;
+        }
+        let (connected, segments) = m.capture.fetched();
+        if segments > 0 && m.session.has_played() {
+            m.confirmed = true;
+            log::info!("mirroring to {} confirmed ({segments} segments fetched)", m.label);
+            self.view.mirroring = Some((m.node.clone(), true));
+            return;
+        }
+        if m.started.elapsed() < MIRROR_CONFIRM {
+            return;
+        }
+        let label = m.label.clone();
+        let node = m.node.clone();
+        let why = if !connected {
+            if firewall_blocked {
+                format!("{label} couldn't reach this computer to fetch the stream: the firewall blocks it. Use 🛑 Fix firewall…, then try again.")
+            } else {
+                format!("{label} couldn't reach this computer to fetch the stream (TCP port {}). Check the firewall, or a VPN routing your network.", capture::HLS_PORT)
+            }
+        } else if segments == 0 {
+            format!("{label} connected but didn't fetch any video. Try again.")
+        } else {
+            format!("{label} received the stream but didn't start playing. Try again.")
+        };
+        log::warn!("screen mirroring failed: {why}");
+        self.stop_mirror().await;
+        self.view.mirror_failed = Some(node);
+        self.view.audio_error = Some(why);
     }
 
     /// Prompts for a paired Apple TV's AirPlay password, then retries.
@@ -1066,6 +1127,8 @@ async fn controller(
                     log::warn!("screen mirroring ended: {e:#}");
                     c.stop_mirror().await;
                     c.view.audio_error = Some(format!("Mirroring stopped: {e:#}"));
+                } else {
+                    c.check_mirror().await;
                 }
             }
             _ = tick.tick() => {

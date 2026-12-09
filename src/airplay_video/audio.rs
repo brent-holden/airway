@@ -91,6 +91,11 @@ impl Ap2Sink {
         body.insert("streams".into(), Value::Array(vec![Value::Dictionary(st)]));
         let uri = base.uri.clone();
         let r = base.conn.plist_request("SETUP", &uri, "RTSP/1.0", "", &body).await?;
+        if r.status == 400 {
+            // Seen when the TV can't reach our timing port (it syncs clocks
+            // before accepting the stream), e.g. blocked by the firewall.
+            bail!("refused the audio stream; it usually means the TV can't reach this computer (UDP port {}), e.g. because of the firewall", super::session::TIMING_PORT);
+        }
         if r.status != 200 {
             bail!("the Apple TV rejected the audio stream ({})", r.status);
         }

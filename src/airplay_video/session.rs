@@ -257,6 +257,29 @@ fn ntp_now() -> (u32, u32) {
     ((d.as_secs() + NTP_EPOCH) as u32, (((d.subsec_nanos() as u64) << 32) / 1_000_000_000) as u32)
 }
 
+/// One timing server on the fixed TIMING_PORT, shared by every session (so
+/// mirroring to one TV while streaming audio to another still uses the port
+/// the firewall allows). Replies are stateless, so sharing is safe. None if
+/// the port can't be bound.
+async fn shared_timing_port() -> Option<u16> {
+    static PORT: tokio::sync::OnceCell<Option<u16>> = tokio::sync::OnceCell::const_new();
+    *PORT
+        .get_or_init(|| async {
+            // [::] is dual-stack on Linux, so IPv4 TVs reach it too.
+            match UdpSocket::bind(SocketAddr::new(std::net::Ipv6Addr::UNSPECIFIED.into(), TIMING_PORT)).await {
+                Ok(sock) => {
+                    tokio::spawn(timing_server(sock));
+                    Some(TIMING_PORT)
+                }
+                Err(e) => {
+                    log::warn!("timing port {TIMING_PORT} unavailable: {e}");
+                    None
+                }
+            }
+        })
+        .await
+}
+
 /// Answers the Apple TV's NTP-style timing requests.
 async fn timing_server(sock: UdpSocket) {
     let mut buf = [0u8; 128];
@@ -376,13 +399,18 @@ impl Base {
         openssl::rand::rand_bytes(&mut sid)?;
         let uri = format!("rtsp://{}/{}", c.local, u32::from_be_bytes(sid));
 
-        // Fixed port so the firewall can allow it (see airway-speakers).
-        let timing = match UdpSocket::bind(SocketAddr::new(c.local, TIMING_PORT)).await {
-            Ok(s) => s,
-            Err(_) => UdpSocket::bind(SocketAddr::new(c.local, 0)).await?,
+        let mut tasks = vec![];
+        let timing_port = match shared_timing_port().await {
+            Some(p) => p,
+            None => {
+                // 7014 is taken by something else: use any port (may be
+                // firewalled, in which case the TV refuses the stream).
+                let timing = UdpSocket::bind(SocketAddr::new(c.local, 0)).await?;
+                let p = timing.local_addr()?.port();
+                tasks.push(tokio::spawn(timing_server(timing)));
+                p
+            }
         };
-        let timing_port = timing.local_addr()?.port();
-        let mut tasks = vec![tokio::spawn(timing_server(timing))];
 
         let s = |v: &str| Value::String(v.into());
         let session_id = uuid();
@@ -582,6 +610,11 @@ impl PlaySession {
         Ok(())
     }
 
+    /// Whether the TV has reported "playing" at any point.
+    pub fn has_played(&self) -> bool {
+        self.played || self.base.as_ref().is_some_and(|b| b.played.load(Ordering::Relaxed))
+    }
+
     /// Latest playback state reported by the TV.
     pub fn state(&self) -> Option<String> {
         self.base.as_ref().and_then(|b| b.state.borrow().clone())
@@ -628,4 +661,22 @@ pub async fn status_flags(addr: SocketAddr, iface: Option<&str>) -> Result<u64> 
         .and_then(|d| d.get("statusFlags"))
         .and_then(plist::Value::as_unsigned_integer)
         .ok_or_else(|| anyhow::anyhow!("no statusFlags in /info ({})", r.status))
+}
+
+#[cfg(test)]
+mod timing_tests {
+    #[tokio::test]
+    async fn shared_timing_server_answers_ipv4() {
+        let port = super::shared_timing_port().await.expect("timing port free for the test");
+        assert_eq!(super::shared_timing_port().await, Some(port), "one server, shared");
+        let c = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let mut req = [0u8; 32];
+        req[0] = 0x80;
+        req[1] = 0xd2;
+        c.send_to(&req, ("127.0.0.1", port)).await.unwrap();
+        let mut buf = [0u8; 64];
+        let (n, _) = tokio::time::timeout(std::time::Duration::from_secs(2), c.recv_from(&mut buf)).await.expect("reply").unwrap();
+        assert_eq!(n, 32);
+        assert_eq!(buf[1], 0xd3, "timing reply");
+    }
 }

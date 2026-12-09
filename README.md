@@ -75,7 +75,8 @@ Everything happens in the tray menu.
 | icon | meaning |
 |---|---|
 | 🟢 | selected and working (for the receiver: listening) |
-| 🟡 | connecting |
+| 🟡 | connecting (for screen mirroring: until the TV has fetched the stream and started playing) |
+| 🔴 | the last attempt failed; the reason is at the top of the menu, and clicking tries again |
 | 🔢 | an Apple TV that hasn't been paired yet; click it, and type in the code the TV shows |
 | 🔒 | needs an AirPlay password: a password-protected speaker, or an Apple TV with *Require Password* that hasn't been paired yet; click it to enter the password |
 | 🛑 | at the top of the menu: the firewall blocks something; **Fix firewall…** opens the ports |
