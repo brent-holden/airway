@@ -503,7 +503,7 @@ impl Controller {
                 if let Err(e) = self.mirror_to(node).await {
                     log::error!("screen mirroring: {e:#}");
                     self.view.mirroring = None;
-                    self.view.audio_error = Some(format!("Mirroring: {e:#}"));
+                    self.view.mirror_error = Some(format!("{e:#}"));
                 }
             }
             Command::StopMirror => self.stop_mirror().await,
@@ -672,6 +672,7 @@ impl Controller {
 
         self.view.mirroring = Some((node.clone(), false));
         self.view.mirror_failed = None;
+        self.view.mirror_error = None;
         self.push_view().await;
         let cast = capture::pick_screen().await?;
         // Desktop audio goes to the TV with the picture. Clear leftovers first
@@ -736,6 +737,7 @@ impl Controller {
             m.confirmed = true;
             log::info!("mirroring to {} confirmed ({segments} segments fetched)", m.label);
             self.view.mirroring = Some((m.node.clone(), true));
+            self.view.mirror_error = None;
             return;
         }
         if m.started.elapsed() < MIRROR_CONFIRM {
@@ -757,7 +759,7 @@ impl Controller {
         log::warn!("screen mirroring failed: {why}");
         self.stop_mirror().await;
         self.view.mirror_failed = Some(node);
-        self.view.audio_error = Some(why);
+        self.view.mirror_error = Some(why);
     }
 
     /// Prompts for a paired Apple TV's AirPlay password, then retries.
@@ -1126,7 +1128,7 @@ async fn controller(
                 if let Some(e) = failed {
                     log::warn!("screen mirroring ended: {e:#}");
                     c.stop_mirror().await;
-                    c.view.audio_error = Some(format!("Mirroring stopped: {e:#}"));
+                    c.view.mirror_error = Some(format!("Mirroring stopped: {e:#}"));
                 } else {
                     c.check_mirror().await;
                 }

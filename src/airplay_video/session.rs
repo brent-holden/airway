@@ -667,7 +667,10 @@ pub async fn status_flags(addr: SocketAddr, iface: Option<&str>) -> Result<u64> 
 mod timing_tests {
     #[tokio::test]
     async fn shared_timing_server_answers_ipv4() {
-        let port = super::shared_timing_port().await.expect("timing port free for the test");
+        let Some(port) = super::shared_timing_port().await else {
+            eprintln!("skipped: UDP {} is in use (is Airway running?)", super::TIMING_PORT);
+            return;
+        };
         assert_eq!(super::shared_timing_port().await, Some(port), "one server, shared");
         let c = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let mut req = [0u8; 32];

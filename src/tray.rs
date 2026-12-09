@@ -39,6 +39,8 @@ pub struct View {
     /// AirPlay sink node names and `cast:<id>` keys.
     pub targets: Vec<String>,
     pub audio_error: Option<String>,
+    /// Why the last screen-mirroring attempt failed (shown under the TVs).
+    pub mirror_error: Option<String>,
     pub receiver_on: bool,
     pub receiver_name: String,
     pub receiver_error: Option<String>,
@@ -231,7 +233,7 @@ impl ksni::Tray for Tray {
                 if v.fixing_firewall {
                     m.push(label("    Updating firewall…"));
                 } else {
-                    m.push(action("    Fix firewall…", "security-high-symbolic", Command::FixFirewall));
+                    m.push(action("    \u{2757} Fix firewall…", "security-high-symbolic", Command::FixFirewall));
                 }
             }
             m.push(action("    Show details…", "dialog-information-symbolic", Command::ShowHelp));
@@ -271,7 +273,7 @@ impl ksni::Tray for Tray {
             m.extend(dests.into_iter().map(item));
         }
         if let Some(err) = &v.audio_error {
-            m.push(label(format!("    ⚠ {err}")));
+            m.push(label(format!("    \u{26a0}\u{fe0f} {err}")));
         }
         // Screen mirroring to Apple TVs.
         let tvs: Vec<_> = v.devices.iter().filter(|d| crate::airplay_video::is_video_device(d)).collect();
@@ -302,6 +304,9 @@ impl ksni::Tray for Tray {
                     .into(),
                 );
             }
+            if let Some(err) = &v.mirror_error {
+                m.push(label(format!("    \u{26a0}\u{fe0f} {err}")));
+            }
         }
         m.push(MenuItem::Separator);
 
@@ -318,7 +323,7 @@ impl ksni::Tray for Tray {
             .into(),
         );
         if let Some(err) = &v.receiver_error {
-            m.push(label(format!("    ⚠ {err}")));
+            m.push(label(format!("    \u{26a0}\u{fe0f} {err}")));
         } else if let Some(c) = &v.client {
             m.push(label(format!("    Mirroring from {c}")));
             m.push(action("    Disconnect", "media-playback-stop-symbolic", Command::DisconnectClient));
