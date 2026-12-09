@@ -297,6 +297,18 @@ fn playback_state(body: &[u8]) -> Option<String> {
     Some(st.to_lowercase())
 }
 
+/// Compact text of an event body (nested params.data plist decoded) for logs.
+fn describe_event(body: &[u8]) -> String {
+    let Ok(mut v) = Value::from_reader(std::io::Cursor::new(body)) else { return format!("({} bytes)", body.len()) };
+    if let Some(inner) = v.as_dictionary().and_then(|d| d.get("params")).and_then(Value::as_dictionary).and_then(|p| p.get("data")).and_then(Value::as_data) {
+        if let Ok(i) = Value::from_reader(std::io::Cursor::new(inner)) {
+            v = i;
+        }
+    }
+    let t = format!("{v:?}");
+    t.chars().take(600).collect()
+}
+
 async fn event_channel(mut sock: TcpStream, mut framer: Framer, state: tokio::sync::watch::Sender<Option<String>>) {
     let mut buf = [0u8; 4096];
     let mut plain = vec![];
@@ -320,7 +332,7 @@ async fn event_channel(mut sock: TcpStream, mut framer: Framer, state: tokio::sy
             let cseq = head.lines().find_map(|l| l.strip_prefix("CSeq:").map(|v| v.trim().to_string())).unwrap_or_default();
             let body = plain[end + 4..end + 4 + len].to_vec();
             plain.drain(..end + 4 + len);
-            log::debug!("apple tv event: {}", head.lines().next().unwrap_or(""));
+            log::debug!("apple tv event: {} {}", head.lines().next().unwrap_or(""), describe_event(&body));
             if let Some(st) = playback_state(&body) {
                 log::info!("apple tv playback state: {st}");
                 let _ = state.send(Some(st));
@@ -452,6 +464,9 @@ impl Drop for Base {
 pub struct PlaySession {
     base: Option<Base>,
     played: bool,
+    /// Headers for `/command` requests on the remote-control stream.
+    headers: String,
+    last_resume: Option<std::time::Instant>,
 }
 
 impl PlaySession {
@@ -525,20 +540,9 @@ impl PlaySession {
             b.session_id
         );
         for cmd in commands {
-            let ty = cmd.get("type").and_then(Value::as_string).unwrap_or("").to_string();
-            let mut inner = vec![];
-            Value::Dictionary(cmd).to_writer_binary(&mut inner)?;
-            let mut params = Dictionary::new();
-            params.insert("data".into(), Value::Data(inner));
-            let mut body = Dictionary::new();
-            body.insert("params".into(), Value::Dictionary(params));
-            let r = b.conn.plist_request("POST", "/command", "HTTP/1.1", &headers, &body).await?;
-            log::debug!("command {ty} -> {} {:?}", r.status, r.plist());
-            if !(200..300).contains(&r.status) {
-                bail!("the Apple TV rejected {ty} ({})", r.status);
-            }
+            send_command(&mut b, &headers, cmd).await?;
         }
-        Ok(Self { base: Some(b), played: false })
+        Ok(Self { base: Some(b), played: false, headers, last_resume: None })
     }
 
     /// Heartbeat; call every ~2 s. Errors once playback has ended
@@ -555,6 +559,17 @@ impl PlaySession {
         if st.as_deref() == Some("playing") {
             self.played = true;
         }
+        // Airway never pauses the TV, so a pause after playback started is
+        // a stall (AVPlayer ran out of buffer) that it may not recover from
+        // on its own: ask it to play again.
+        if st.as_deref() == Some("paused") && self.played && self.last_resume.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) {
+            log::info!("the Apple TV paused (stalled); asking it to resume");
+            self.last_resume = Some(std::time::Instant::now());
+            let mut c = Dictionary::new();
+            c.insert("type".into(), Value::String("setRate".into()));
+            c.insert("rate".into(), Value::Real(1.0));
+            send_command(b, &self.headers, c).await?;
+        }
         Ok(())
     }
 
@@ -568,6 +583,23 @@ impl PlaySession {
             b.teardown().await;
         }
     }
+}
+
+/// Sends one play-queue command (`POST /command` with a binary plist).
+async fn send_command(b: &mut Base, headers: &str, cmd: Dictionary) -> Result<()> {
+    let ty = cmd.get("type").and_then(Value::as_string).unwrap_or("").to_string();
+    let mut inner = vec![];
+    Value::Dictionary(cmd).to_writer_binary(&mut inner)?;
+    let mut params = Dictionary::new();
+    params.insert("data".into(), Value::Data(inner));
+    let mut body = Dictionary::new();
+    body.insert("params".into(), Value::Dictionary(params));
+    let r = b.conn.plist_request("POST", "/command", "HTTP/1.1", headers, &body).await?;
+    log::debug!("command {ty} -> {} {:?}", r.status, r.plist());
+    if !(200..300).contains(&r.status) {
+        bail!("the Apple TV rejected {ty} ({})", r.status);
+    }
+    Ok(())
 }
 
 fn uuid() -> String {

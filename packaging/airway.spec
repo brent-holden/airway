@@ -1,7 +1,7 @@
 %global app_id io.github.brent_holden.Airway
 
 Name:           airway
-Version:        0.4.2
+Version:        0.4.3
 Release:        1%{?dist}
 Summary:        AirPlay/Chromecast audio sender and AirPlay mirroring receiver
 
@@ -125,6 +125,12 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{app_id}.meta
 %{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %changelog
+* Wed Dec 09 2026 Brent Holden - 0.4.3-1
+- Window sharing to Apple TVs shows the whole window with fractional scaling
+- Resume when the Apple TV stalls (paused picture, no sound)
+- GNOME's sharing dialog asks what to share every time
+- Repair a start-at-login entry whose program no longer exists
+
 * Wed Dec 09 2026 Brent Holden - 0.4.2-1
 - Apple TVs with Require Password show no PIN: pair with the AirPlay password
 - Screen mirroring: fix 403/spinner when the TV reuses its connection

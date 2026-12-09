@@ -34,6 +34,9 @@
   </keywords>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.4.3" date="2026-12-09">
+      <description><p>Window sharing to Apple TVs shows the whole window; mirroring resumes after a stall; the sharing dialog asks every time.</p></description>
+    </release>
     <release version="0.4.2" date="2026-12-09">
       <description><p>Pair password-protected Apple TVs with their password; screen-mirroring and audio-routing fixes. The app ID is now io.github.brent_holden.Airway.</p></description>
     </release>

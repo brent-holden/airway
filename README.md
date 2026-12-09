@@ -16,7 +16,7 @@ Airway is written in Rust. The AirPlay receiver is a from-scratch implementation
 
 ```sh
 sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm   # recommended
-sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.4.2/airway-0.4.2-1.fc45.x86_64.rpm
+sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.4.3/airway-0.4.3-1.fc45.x86_64.rpm
 ```
 
 **Enable [RPM Fusion](https://rpmfusion.org/Configuration) first (the first line) if you want screen mirroring.** Airway installs and plays audio without it, but Fedora's own video codecs aren't good enough for mirroring:
@@ -32,7 +32,7 @@ No RPM Fusion needed: the GNOME runtime's codec extensions provide H.264, AAC an
 
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak install --user https://github.com/brent-holden/airway/releases/download/v0.4.2/airway-0.4.2.flatpak
+flatpak install --user https://github.com/brent-holden/airway/releases/download/v0.4.3/airway-0.4.3.flatpak
 flatpak run io.github.brent_holden.Airway
 ```
 
@@ -81,7 +81,7 @@ Tick one or more destinations to play your desktop audio there. Tick **This comp
 
 ### Mirror screen to
 
-Pick an Apple TV to send your screen (or one window) and your desktop sound to it. GNOME asks which screen to share the first time. There's a 2–4 s delay. Click the TV again to stop. See [Apple TVs](#apple-tvs) for first-time pairing.
+Pick an Apple TV to send your screen, or a single window, to it along with your desktop sound. GNOME's sharing dialog asks what to share each time. There's a 2–4 s delay. Click the TV again to stop. See [Apple TVs](#apple-tvs) for first-time pairing.
 
 ### AirPlay receiver
 
@@ -212,7 +212,9 @@ For decoding, Airway prefers `vah264dec`, then `vaapih264dec`, `nvh264dec`, `avd
 
 - **Pairing:** HomeKit-style (SRP-6a, Ed25519, X25519, ChaCha20-Poly1305), compatible with [pyatv](https://github.com/postlund/pyatv). Whether a TV needs its password as the pairing code comes from status flag `0x80` in its `/info`.
 - **Audio:** AirPlay 2 realtime audio. Each TV gets a PipeWire null sink, whose monitor is streamed as ChaCha20-encrypted RTP.
-- **Screen mirroring:** the screen is captured through the xdg-desktop-portal ScreenCast API, encoded to H.264 and AAC, and served as live HLS on port 8091. The TV is told to play it with the AirPlay 2 "play queue" flow that modern tvOS needs (a remote-control stream plus `/command` with `insertPlayQueueItem`), following [pyatv PR #2846](https://github.com/postlund/pyatv/pull/2846).
+- **Screen mirroring:** the screen or window is captured through the xdg-desktop-portal ScreenCast API, encoded to H.264 and AAC, and served as live HLS on port 8091. The TV is told to play it with the AirPlay 2 "play queue" flow that modern tvOS needs (a remote-control stream plus `/command` with `insertPlayQueueItem`), following [pyatv PR #2846](https://github.com/postlund/pyatv/pull/2846).
+- **Window sharing:** GNOME sends a shared window inside a display-sized frame, with the window's rectangle as crop metadata. With fractional scaling that rectangle is at the monitor scale while the frame is drawn at the next whole scale, so Airway corrects it (by `ceil(scale) / scale`) and crops with `videocrop`.
+- **Stalls:** Airway never pauses the TV, so if the TV reports *paused* after playback started, Airway asks it to play again.
 - **Require Password:** the TV's Digest challenges are answered with the saved password.
 
 **Chromecast** (`src/cast/`). Devices are found via `_googlecast._tcp`. Audio goes to a PipeWire null sink (`airway_cast`), which GStreamer encodes to MP3. The stream is served over HTTP on port 8090, at a random URL and only to the devices being cast to. A Cast v2 session (protobuf over TLS, port 8009) launches Google's Default Media Receiver and loads the stream.
@@ -249,6 +251,8 @@ cargo run --example airplay_password_test          # password-protected AirPlay 
 cargo run --example password_flag_probe            # which AirPlay devices have "Require Password" on
 cargo run --example mirror_hls_test                # the screen-mirroring stream (test pattern) decodes over HTTP
 cargo run --example mirror_keepalive_test          # a kept-alive connection can't outlive a mirroring session
+cargo run --example window_capture_test            # frames GNOME delivers for a picked screen or window
+cargo run --example window_mirror_test             # the real mirroring pipeline on a picked window, no TV
 ```
 
 `fake_ipad` acts like an iPad: it runs the RTSP, pairing and FairPlay handshake, does SETUP, streams encrypted H.264 test video and AAC audio, and answers timing requests. Its one shortcut: there's no FairPlay *sender* outside Apple devices, so it derives the expected session key with the same FairPlay code instead of producing a genuine Apple `ekey`.

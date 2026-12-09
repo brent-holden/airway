@@ -26,8 +26,6 @@ pub struct Config {
     /// Tray menu: list AirPlay and Chromecast destinations in separate
     /// sections (true) or as one alphabetical list (false).
     pub group_destinations: bool,
-    /// Remembered screen-sharing choice (portal restore token).
-    pub screen_restore_token: Option<String>,
     /// PIN iPads/iPhones must enter to use the receiver (None = no PIN).
     pub receiver_pin: Option<String>,
 }
@@ -50,7 +48,6 @@ impl Default for Config {
             restore_audio: false,
             local_sink: None,
             group_destinations: true,
-            screen_restore_token: None,
             receiver_pin: None,
         }
     }

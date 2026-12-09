@@ -34,25 +34,60 @@ fn autostart_path_for(app_id: &str) -> PathBuf {
     base.join("autostart").join(format!("{app_id}.desktop"))
 }
 
-/// Carries "start at login" over from the old app ID.
+/// Keeps "start at login" working: moves the entry over from the old app ID,
+/// and points it at this copy when the program it launches no longer exists
+/// (e.g. a removed ~/.local build after installing the RPM).
 fn migrate_autostart() {
     let old = autostart_path_for(OLD_APP_ID);
-    if old.exists() {
+    let had_old = old.exists();
+    if had_old {
         let _ = std::fs::remove_file(&old);
+    }
+    // Only repair an entry whose program is gone; a different install that
+    // still exists (e.g. a developer build) is left alone.
+    let stale = std::fs::read_to_string(autostart_path()).is_ok_and(|s| autostart_is_stale(&s));
+    if had_old || stale {
         if let Err(e) = set_autostart(true) {
-            log::warn!("moving the start-at-login entry: {e:#}");
+            log::warn!("updating the start-at-login entry: {e:#}");
         }
+    }
+}
+
+/// True if a start-at-login entry launches a program that no longer exists.
+fn autostart_is_stale(entry: &str) -> bool {
+    entry
+        .lines()
+        .find_map(|l| l.strip_prefix("Exec="))
+        .and_then(|e| e.split_whitespace().next())
+        .is_some_and(|prog| prog.starts_with('/') && !std::path::Path::new(prog).exists())
+}
+
+#[cfg(test)]
+mod autostart_tests {
+    use super::autostart_is_stale;
+
+    #[test]
+    fn stale_only_when_program_missing() {
+        assert!(autostart_is_stale("[Desktop Entry]\nExec=/nonexistent/airway\n"));
+        assert!(!autostart_is_stale("[Desktop Entry]\nExec=/bin/sh\n"));
+        assert!(!autostart_is_stale("[Desktop Entry]\nExec=flatpak run io.github.brent_holden.Airway\n"));
+        assert!(!autostart_is_stale("[Desktop Entry]\nName=Airway\n"));
+    }
+}
+
+/// Command the start-at-login entry runs.
+fn autostart_exec() -> String {
+    if airway::net::in_flatpak() {
+        format!("flatpak run {APP_ID}")
+    } else {
+        std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "airway".into())
     }
 }
 
 fn set_autostart(on: bool) -> Result<()> {
     let p = autostart_path();
     if on {
-        let exec = if airway::net::in_flatpak() {
-            format!("flatpak run {APP_ID}")
-        } else {
-            std::env::current_exe()?.display().to_string()
-        };
+        let exec = autostart_exec();
         std::fs::create_dir_all(p.parent().unwrap())?;
         std::fs::write(
             &p,
@@ -600,11 +635,7 @@ impl Controller {
 
         self.view.mirroring = Some((node.clone(), false));
         self.push_view().await;
-        let (cast, restore) = capture::pick_screen(self.cfg.screen_restore_token.clone()).await?;
-        if restore.is_some() {
-            self.cfg.screen_restore_token = restore;
-            self.cfg.save();
-        }
+        let cast = capture::pick_screen().await?;
         // Desktop audio goes to the TV with the picture. Clear leftovers first
         // (e.g. from a crash): with duplicates, audio and the encoder can end
         // up on different sinks and the TV gets no sound.

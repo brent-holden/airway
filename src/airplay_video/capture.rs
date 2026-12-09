@@ -64,9 +64,9 @@ async fn portal_call(
     bail!("no answer from the screen-sharing portal")
 }
 
-/// Shows the screen/window picker and returns the chosen stream.
-/// `restore` remembers the last choice (portal restore token).
-pub async fn pick_screen(restore: Option<String>) -> Result<(ScreenCast, Option<String>)> {
+/// Shows the screen/window picker and returns the chosen stream. Nothing is
+/// remembered: the user picks a screen or window every time.
+pub async fn pick_screen() -> Result<ScreenCast> {
     let conn = Connection::session().await?;
     let proxy = Proxy::new(&conn, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.ScreenCast").await?;
 
@@ -84,24 +84,81 @@ pub async fn pick_screen(restore: Option<String>) -> Result<(ScreenCast, Option<
     opts.insert("types", Value::from(1u32 | 2u32)); // monitor | window
     opts.insert("multiple", Value::from(false));
     opts.insert("cursor_mode", Value::from(2u32)); // embedded
-    opts.insert("persist_mode", Value::from(2u32)); // until revoked
-    if let Some(rt) = &restore {
-        opts.insert("restore_token", Value::from(rt.clone()));
-    }
+    opts.insert("persist_mode", Value::from(0u32)); // ask every time
     portal_call(&conn, &proxy, "SelectSources", (&session_path, opts), &t).await?;
 
     let t = token();
     let mut opts: HashMap<&str, Value> = HashMap::new();
     opts.insert("handle_token", Value::from(t.clone()));
     let r = portal_call(&conn, &proxy, "Start", (&session_path, "", opts), &t).await?;
-    let new_restore = r.get("restore_token").and_then(|v| String::try_from(v.try_clone().ok()?).ok());
     let streams: Vec<(u32, HashMap<String, OwnedValue>)> =
         r.get("streams").and_then(|v| v.try_clone().ok()).and_then(|v| v.try_into().ok()).context("no screen stream")?;
     let node = streams.first().context("no screen stream")?.0;
 
     let opts: HashMap<&str, Value> = HashMap::new();
     let fd: zbus::zvariant::OwnedFd = proxy.call("OpenPipeWireRemote", &(&session_path, opts)).await.context("opening the screen stream")?;
-    Ok((ScreenCast { fd: fd.into(), node, _conn: conn }, new_restore))
+    Ok(ScreenCast { fd: fd.into(), node, _conn: conn })
+}
+
+/// Factor to correct GNOME's window crop rectangle by. With fractional
+/// scaling GNOME draws a shared window at ceil(scale) but gives the window's
+/// rectangle at the monitor scale, so cropping by it as-is keeps only part of
+/// the window (at 125%: 1.25 vs 2, the top-left 62%). 1.0 when scales are whole.
+async fn window_crop_scale() -> f64 {
+    type Mode = (String, i32, i32, f64, f64, Vec<f64>, HashMap<String, OwnedValue>);
+    type Monitor = ((String, String, String, String), Vec<Mode>, HashMap<String, OwnedValue>);
+    type Logical = (i32, i32, f64, u32, bool, Vec<(String, String, String, String)>, HashMap<String, OwnedValue>);
+    let state = async {
+        let conn = Connection::session().await?;
+        let proxy = Proxy::new(&conn, "org.gnome.Mutter.DisplayConfig", "/org/gnome/Mutter/DisplayConfig", "org.gnome.Mutter.DisplayConfig").await?;
+        let (_, _, logical, _): (u32, Vec<Monitor>, Vec<Logical>, HashMap<String, OwnedValue>) = proxy.call("GetCurrentState", &()).await?;
+        anyhow::Ok(logical)
+    }
+    .await;
+    let max = match state {
+        Ok(l) => l.iter().map(|m| m.2).fold(1.0f64, f64::max),
+        Err(e) => {
+            log::debug!("display scale unavailable: {e:#}");
+            return 1.0;
+        }
+    };
+    let f = max.ceil() / max;
+    log::debug!("display scale {max}: window crop factor {f}");
+    f
+}
+
+/// Crops a window stream to the window. GNOME sends window frames as large
+/// buffers with the window's rectangle in a crop meta; this removes the meta
+/// (so no later element applies it a second time, or wrongly) and sets the
+/// `videocrop` element to the corrected rectangle instead.
+fn install_window_crop(pipeline: &gst::Pipeline, scale: f64) {
+    use gstreamer_video::{VideoCropMeta, VideoMeta};
+    let (Some(src), Some(crop)) = (pipeline.by_name("src"), pipeline.by_name("crop")) else { return };
+    let Some(pad) = src.static_pad("src") else { return };
+    let current = Arc::new(Mutex::new((0i32, 0i32, 0i32, 0i32)));
+    pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
+        let Some(gst::PadProbeData::Buffer(buf)) = info.data.as_mut() else { return gst::PadProbeReturn::Ok };
+        let Some((x, y, w, h)) = buf.meta::<VideoCropMeta>().map(|m| m.rect()) else { return gst::PadProbeReturn::Ok };
+        let Some((bw, bh)) = buf.meta::<VideoMeta>().map(|m| (m.width() as i32, m.height() as i32)) else { return gst::PadProbeReturn::Ok };
+        if let Some(m) = buf.make_mut().meta_mut::<VideoCropMeta>() {
+            m.remove().ok();
+        }
+        let sc = |v: u32| (v as f64 * scale).round() as i32;
+        let (x, y) = (sc(x).min(bw - 2), sc(y).min(bh - 2));
+        let (w, h) = (sc(w).clamp(2, bw - x), sc(h).clamp(2, bh - y));
+        // left, top, right, bottom
+        let want = (x, y, bw - x - w, bh - y - h);
+        let mut cur = current.lock().unwrap();
+        if *cur != want {
+            log::debug!("window crop: {w}x{h} at {x},{y} of {bw}x{bh}");
+            crop.set_property("left", want.0);
+            crop.set_property("top", want.1);
+            crop.set_property("right", want.2);
+            crop.set_property("bottom", want.3);
+            *cur = want;
+        }
+        gst::PadProbeReturn::Ok
+    });
 }
 
 /// Best available H.264 encoder settings for low-latency streaming.
@@ -135,7 +192,7 @@ impl Mirror {
         std::fs::create_dir_all(&dir)?;
         let src = match (&cast, test_pattern) {
             (Some(c), _) => format!(
-                "pipewiresrc fd={} path={} do-timestamp=true keepalive-time=1000 always-copy=true",
+                "pipewiresrc name=src fd={} path={} do-timestamp=true keepalive-time=1000 always-copy=true ! videocrop name=crop",
                 c.fd.as_raw_fd(),
                 c.node
             ),
@@ -155,6 +212,10 @@ impl Mirror {
         );
         log::debug!("mirror pipeline: {desc}");
         let pipeline = gst::parse::launch(&desc)?.downcast::<gst::Pipeline>().unwrap();
+        if cast.is_some() {
+            let scale = window_crop_scale().await;
+            install_window_crop(&pipeline, scale);
+        }
         pipeline.set_state(gst::State::Playing).context("starting the screen encoder")?;
 
         let mut t = [0u8; 12];
