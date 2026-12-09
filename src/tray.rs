@@ -104,10 +104,11 @@ enum Light {
 impl Light {
     fn glyph(self) -> &'static str {
         match self {
-            // Selected = green; everything else gets blank space the width of
-            // the emoji so names stay aligned.
-            Light::On | Light::Connecting => "🟢",
-            Light::Off | Light::Blocked => "\u{2003}\u{2009}",
+            Light::On => "🟢",
+            Light::Connecting => "🟡",
+            Light::Blocked => "🔒",
+            // Unselected: blank space the width of an emoji so names align.
+            Light::Off => "\u{2003}\u{2009}",
         }
     }
 }
