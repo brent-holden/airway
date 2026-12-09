@@ -1,7 +1,7 @@
 %global app_id io.github.airway.Airway
 
 Name:           airway
-Version:        0.1.0
+Version:        0.2.0
 Release:        1%{?dist}
 Summary:        AirPlay/Chromecast audio sender and AirPlay mirroring receiver
 
@@ -40,6 +40,8 @@ Requires:       gstreamer1-plugins-good
 Requires:       gstreamer1-plugins-bad-free
 Requires:       gstreamer1-plugin-gtk4
 Requires:       iproute
+# pw-cli hosts the RAOP sink for password-protected AirPlay speakers
+Requires:       pipewire-utils
 # "Fix firewall…" in the tray runs airway-firewall through pkexec
 Requires:       polkit
 Requires:       xdg-utils
@@ -113,6 +115,11 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{app_id}.meta
 %{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %changelog
+* Tue Dec 08 2026 Brent Holden - 0.2.0-1
+- Password-protected AirPlay speakers (Digest/Basic), verified before saving
+- Full-screen button and hints in the AirPlay mirror window
+- Requires pipewire-utils (pw-cli) for password-protected speakers
+
 * Tue Dec 08 2026 Airway contributors - 0.1.0-1
 - Initial package: AirPlay + Chromecast audio sending, AirPlay mirroring receiver
 - Self-diagnosis of firewall, VPN routing and AirPlay speaker access

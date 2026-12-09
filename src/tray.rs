@@ -17,6 +17,7 @@ pub enum Command {
     ToggleRestoreAudio,
     ToggleGrouping,
     RenameReceiver,
+    SetAirPlayPassword { node: String, password: String },
     SetReceiverName(String),
     FixFirewall,
     ShowHelp,

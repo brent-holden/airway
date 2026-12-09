@@ -1,5 +1,6 @@
 use airway::cast::{CastEvent, CastManager, discovery, stream::CAST_SINK};
-use airway::{audio_out, config, diagnose, help_window, icons, raop_probe, receiver, tray, video};
+use airway::raop_password::{PasswordSink, Passwords};
+use airway::{audio_out, config, diagnose, help_window, icons, raop_password, raop_probe, receiver, tray, video};
 
 use anyhow::Result;
 use config::Config;
@@ -59,6 +60,11 @@ struct Controller {
     /// Cast session id -> selected Chromecast ids it plays to (a group
     /// session covers several).
     cast_cover: std::collections::HashMap<String, Vec<String>>,
+    passwords: Passwords,
+    /// AirPlay node -> running password-enabled sink.
+    pw_sinks: std::collections::HashMap<String, PasswordSink>,
+    /// AirPlay nodes known to require a password.
+    needs_password: std::collections::HashSet<String>,
 }
 
 impl Controller {
@@ -109,8 +115,17 @@ impl Controller {
             .cloned()
             .collect();
         let mut applied: Vec<String> = airplay.clone();
-        let mut sinks = std::mem::take(&mut airplay);
+        let nodes = std::mem::take(&mut airplay);
         self.view.audio_error = None;
+        let mut sinks = match self.airplay_sinks(&nodes).await {
+            Ok(s) => s,
+            Err(e) => {
+                log::error!("AirPlay password sink: {e:#}");
+                self.view.audio_error = Some(format!("{e:#}"));
+                applied.retain(|n| !self.needs_password.contains(n));
+                nodes.iter().filter(|n| !self.needs_password.contains(*n)).cloned().collect()
+            }
+        };
         if !casts.is_empty() {
             match self.cast.ensure_stream().await {
                 Ok(()) => {
@@ -195,7 +210,20 @@ impl Controller {
                     // when a speaker refuses it.
                     if let Some(dev) = self.view.devices.iter().find(|d| d.node == node).cloned() {
                         if let Some(ip) = dev.ip {
-                            let access = raop_probe::probe(ip, dev.port).await;
+                            let saved = self.saved_password(&dev);
+                            let access = raop_probe::probe_with(ip, dev.port, saved.as_deref()).await;
+                            if matches!(access, raop_probe::Access::NeedsPassword | raop_probe::Access::WrongPassword) {
+                                self.needs_password.insert(node.clone());
+                                let wrong = access == raop_probe::Access::WrongPassword;
+                                let _ = self
+                                    .ui
+                                    .send(UiRequest::AskPassword { node: node.clone(), label: dev.label.clone(), wrong })
+                                    .await;
+                                return true;
+                            }
+                            if access == raop_probe::Access::OkWithPassword {
+                                self.needs_password.insert(node.clone());
+                            }
                             match raop_probe::advice(&dev.label, &dev.model, &access) {
                                 Some(adv) => {
                                     log::warn!("{}: {access:?}", dev.label);
@@ -284,6 +312,32 @@ impl Controller {
                 self.view.restore_audio = self.cfg.restore_audio;
                 self.cfg.save();
             }
+            Command::SetAirPlayPassword { node, password } => {
+                let Some(dev) = self.view.devices.iter().find(|d| d.node == node).cloned() else { return true };
+                let (Some(ip), Some(name)) = (dev.ip, dev.args.as_ref().and_then(raop_password::raop_name)) else {
+                    return true;
+                };
+                match raop_probe::probe_with(ip, dev.port, Some(&password)).await {
+                    raop_probe::Access::OkWithPassword | raop_probe::Access::Ok => {
+                        log::info!("password accepted by {}", dev.label);
+                        self.passwords.set(&name, Some(password));
+                        self.needs_password.insert(node.clone());
+                        self.view.refused.remove(&node);
+                        self.refresh_issues().await;
+                        if !self.view.targets.contains(&node) {
+                            let mut t = self.view.targets.clone();
+                            t.push(node);
+                            self.set_targets(t).await;
+                        }
+                    }
+                    raop_probe::Access::WrongPassword => {
+                        let _ = self.ui.send(UiRequest::AskPassword { node, label: dev.label, wrong: true }).await;
+                    }
+                    other => {
+                        self.view.audio_error = raop_probe::advice(&dev.label, &dev.model, &other);
+                    }
+                }
+            }
             Command::RenameReceiver => {
                 let _ = self.ui.send(UiRequest::RenameReceiver(self.cfg.receiver_name.clone())).await;
             }
@@ -331,6 +385,37 @@ impl Controller {
         true
     }
 
+    fn saved_password(&self, dev: &audio_out::AirPlaySink) -> Option<String> {
+        let name = raop_password::raop_name(dev.args.as_ref()?)?;
+        self.passwords.get(&name).map(str::to_string)
+    }
+
+    /// Sink names to route to for the selected AirPlay nodes, starting
+    /// password-enabled sinks where needed and stopping unused ones.
+    async fn airplay_sinks(&mut self, nodes: &[String]) -> Result<Vec<String>> {
+        self.pw_sinks.retain(|node, s| nodes.contains(node) && s.alive());
+        let mut out = vec![];
+        for node in nodes {
+            if !self.needs_password.contains(node) {
+                out.push(node.clone());
+                continue;
+            }
+            if let Some(s) = self.pw_sinks.get(node) {
+                out.push(s.node.clone());
+                continue;
+            }
+            let dev = self.view.devices.iter().find(|d| &d.node == node).cloned();
+            let (Some(dev), Some(pw)) = (dev.clone(), dev.as_ref().and_then(|d| self.saved_password(d))) else {
+                anyhow::bail!("no saved password for this speaker");
+            };
+            let args = dev.args.clone().ok_or_else(|| anyhow::anyhow!("speaker details unavailable"))?;
+            let sink = PasswordSink::start(&args, &dev.label, &pw).await?;
+            out.push(sink.node.clone());
+            self.pw_sinks.insert(node.clone(), sink);
+        }
+        Ok(out)
+    }
+
     /// Re-run firewall/routing diagnosis and fold in refused AirPlay speakers.
     async fn refresh_issues(&mut self) {
         let inp = diagnose::Inputs {
@@ -374,17 +459,25 @@ impl Controller {
         let checks = self.view.devices.iter().filter_map(|d| {
             let d = d.clone();
             let ip = d.ip?;
+            let pw = self.saved_password(&d);
             Some(tokio::spawn(async move {
-                let a = raop_probe::probe(ip, d.port).await;
+                let a = raop_probe::probe_with(ip, d.port, pw.as_deref()).await;
                 let entry = raop_probe::advice(&d.label, &d.model, &a)
                     .map(|adv| (raop_probe::short_reason(&a).to_string(), adv));
-                (d.node.clone(), entry, matches!(a, raop_probe::Access::Unreachable(_)))
+                let protected = matches!(
+                    a,
+                    raop_probe::Access::NeedsPassword | raop_probe::Access::WrongPassword | raop_probe::Access::OkWithPassword
+                );
+                (d.node.clone(), entry, matches!(a, raop_probe::Access::Unreachable(_)), protected)
             }))
         });
         let handles: Vec<_> = checks.collect();
         let mut refused = std::collections::HashMap::new();
         for h in handles {
-            if let Ok((node, advice, unreachable)) = h.await {
+            if let Ok((node, advice, unreachable, protected)) = h.await {
+                if protected {
+                    self.needs_password.insert(node.clone());
+                }
                 // Unreachable speakers are usually just asleep; don't nag.
                 if let (Some(a), false) = (advice, unreachable) {
                     refused.insert(node, a);
@@ -440,6 +533,9 @@ async fn controller(
         tray: None,
         cast: CastManager::new(cast_tx),
         cast_cover: Default::default(),
+        passwords: Passwords::load(),
+        pw_sinks: Default::default(),
+        needs_password: Default::default(),
     };
 
     if let Err(e) = audio_out::ensure_discovery().await {
@@ -638,6 +734,12 @@ fn main() -> Result<()> {
                         }, recheck);
                     }
                     UiRequest::ShowAbout => help_window::about(&app),
+                    UiRequest::AskPassword { node, label, wrong } => {
+                        let tx = cmd_tx.clone();
+                        help_window::password(&app, &label, wrong, move |password| {
+                            let _ = tx.send(Command::SetAirPlayPassword { node: node.clone(), password });
+                        });
+                    }
                     UiRequest::RenameReceiver(current) => {
                         let tx = cmd_tx.clone();
                         help_window::rename(&app, &current, move |name| {

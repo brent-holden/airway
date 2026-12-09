@@ -115,11 +115,105 @@ impl VideoWindow {
             .title(title)
             .default_width(1280)
             .default_height(960)
-            .child(&picture)
             .build();
 
+        // On-screen controls: a full-screen button that fades in when the
+        // mouse moves, and a one-time hint about double-click / F11.
+        let overlay = gtk::Overlay::new();
+        overlay.set_child(Some(&picture));
+        let fs_button = gtk::Button::from_icon_name("view-fullscreen-symbolic");
+        fs_button.set_tooltip_text(Some("Full screen (F11 or double-click)"));
+        fs_button.add_css_class("osd");
+        fs_button.add_css_class("circular");
+        fs_button.add_css_class("airway-fs");
+        let controls = gtk::Revealer::builder()
+            .transition_type(gtk::RevealerTransitionType::Crossfade)
+            .transition_duration(200)
+            .halign(gtk::Align::End)
+            .valign(gtk::Align::Start)
+            .margin_top(16)
+            .margin_end(16)
+            .child(&fs_button)
+            .build();
+        overlay.add_overlay(&controls);
+        let hint = gtk::Label::new(Some("Double-click or press F11 for full screen"));
+        hint.add_css_class("osd");
+        hint.add_css_class("airway-hint");
+        let hint_box = gtk::Revealer::builder()
+            .transition_type(gtk::RevealerTransitionType::Crossfade)
+            .transition_duration(400)
+            .halign(gtk::Align::Center)
+            .valign(gtk::Align::End)
+            .margin_bottom(32)
+            .child(&hint)
+            .reveal_child(!fullscreen)
+            .build();
+        overlay.add_overlay(&hint_box);
+        window.set_child(Some(&overlay));
+        let hb = hint_box.downgrade();
+        glib::timeout_add_seconds_local_once(4, move || {
+            if let Some(h) = hb.upgrade() {
+                h.set_reveal_child(false);
+            }
+        });
+
+        let w = window.downgrade();
+        fs_button.connect_clicked(move |_| {
+            if let Some(w) = w.upgrade() {
+                w.set_fullscreened(!w.is_fullscreen());
+            }
+        });
+        let b = fs_button.downgrade();
+        window.connect_fullscreened_notify(move |w| {
+            if let Some(b) = b.upgrade() {
+                let full = w.is_fullscreen();
+                b.set_icon_name(if full { "view-restore-symbolic" } else { "view-fullscreen-symbolic" });
+                b.set_tooltip_text(Some(if full { "Leave full screen (Esc)" } else { "Full screen (F11 or double-click)" }));
+            }
+        });
+
+        // Show the controls (and pointer) on mouse movement; hide them, and
+        // the pointer when full screen, after two quiet seconds.
+        let hide_timer: Rc<std::cell::RefCell<Option<glib::SourceId>>> = Default::default();
+        let motion = gtk::EventControllerMotion::new();
+        let (c, w, t) = (controls.downgrade(), window.downgrade(), hide_timer.clone());
+        let last_pos = Rc::new(Cell::new((f64::NAN, f64::NAN)));
+        motion.connect_motion(move |_, x, y| {
+            // Ignore synthetic motion with no actual movement.
+            if last_pos.get() == (x, y) {
+                return;
+            }
+            last_pos.set((x, y));
+            let (Some(c), Some(w)) = (c.upgrade(), w.upgrade()) else { return };
+            c.set_reveal_child(true);
+            w.set_cursor(None);
+            if let Some(id) = t.borrow_mut().take() {
+                id.remove();
+            }
+            let (c2, w2, t2) = (c.downgrade(), w.downgrade(), t.clone());
+            let id = glib::timeout_add_seconds_local_once(2, move || {
+                t2.borrow_mut().take();
+                if let Some(c) = c2.upgrade() {
+                    if !c.child().is_some_and(|b| b.state_flags().contains(gtk::StateFlags::PRELIGHT)) {
+                        c.set_reveal_child(false);
+                    }
+                }
+                if let Some(w) = w2.upgrade() {
+                    if w.is_fullscreen() {
+                        w.set_cursor_from_name(Some("none"));
+                    }
+                }
+            });
+            *t.borrow_mut() = Some(id);
+        });
+        window.add_controller(motion);
+
         let css = gtk::CssProvider::new();
-        css.load_from_string(".airway-video, window.airway { background: black; }");
+        css.load_from_string(
+            ".airway-video, window.airway { background: black; } \
+             .airway-fs { min-width: 44px; min-height: 44px; } \
+             .airway-hint { padding: 8px 16px; border-radius: 999px; }",
+        );
         gtk::style_context_add_provider_for_display(
             &gtk::prelude::WidgetExt::display(&window),
             &css,

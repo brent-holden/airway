@@ -16,11 +16,14 @@ pub struct AirPlaySink {
     pub ip: Option<std::net::IpAddr>,
     pub port: u16,
     pub model: String,
+    /// The RAOP module arguments PipeWire discovered (to recreate the sink
+    /// with a password).
+    pub args: Option<Value>,
 }
 
 /// RAOP details per sink node name, from the module arguments PipeWire's
 /// raop-discover used to create each sink.
-async fn raop_details() -> std::collections::HashMap<String, (std::net::IpAddr, u16, String)> {
+async fn raop_details() -> std::collections::HashMap<String, (std::net::IpAddr, u16, String, Value)> {
     let mut out = std::collections::HashMap::new();
     let Ok(text) = pactl(&["list", "modules"]).await else { return out };
     for line in text.lines() {
@@ -36,7 +39,7 @@ async fn raop_details() -> std::collections::HashMap<String, (std::net::IpAddr, 
         };
         let Ok(addr) = ip.parse() else { continue };
         let model = v["device.model"].as_str().unwrap_or("").to_string();
-        out.insert(format!("raop_sink.{host}.{ip}.{port}"), (addr, port as u16, model));
+        out.insert(format!("raop_sink.{host}.{ip}.{port}"), (addr, port as u16, model, v.clone()));
     }
     out
 }
@@ -118,20 +121,21 @@ pub async fn list(own_receiver_name: &str) -> Result<Vec<AirPlaySink>> {
         let is_v6 = node.matches(':').count() > 1;
         if let Some(existing) = found.iter_mut().find(|s| s.label == label) {
             if !is_v6 && existing.node.matches(':').count() > 1 {
-                if let Some((ip, port, model)) = details.get(&node) {
+                if let Some((ip, port, model, args)) = details.get(&node) {
                     existing.ip = Some(*ip);
                     existing.port = *port;
                     existing.model = model.clone();
+                    existing.args = Some(args.clone());
                 }
                 existing.node = node;
             }
             continue;
         }
-        let (ip, port, model) = match details.get(&node) {
-            Some((ip, port, model)) => (Some(*ip), *port, model.clone()),
-            None => (None, 0, String::new()),
+        let (ip, port, model, args) = match details.get(&node) {
+            Some((ip, port, model, args)) => (Some(*ip), *port, model.clone(), Some(args.clone())),
+            None => (None, 0, String::new(), None),
         };
-        found.push(AirPlaySink { node, label, ip, port, model });
+        found.push(AirPlaySink { node, label, ip, port, model, args });
     }
     found.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
     Ok(found)
@@ -143,7 +147,10 @@ pub async fn default_sink() -> Option<String> {
 
 /// Sinks Airway routes to (anything that isn't a local output).
 pub fn is_airway_sink(name: &str) -> bool {
-    name.starts_with("raop_sink.") || name == COMBINE_SINK || name == crate::cast::stream::CAST_SINK
+    name.starts_with("raop_sink.")
+        || name.starts_with(crate::raop_password::NODE_PREFIX)
+        || name == COMBINE_SINK
+        || name == crate::cast::stream::CAST_SINK
 }
 
 /// Waits up to ~3 s for every sink in `names` to exist. PipeWire re-creates

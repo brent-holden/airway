@@ -16,7 +16,7 @@ Written in Rust. The receiver is a from-scratch implementation of the AirPlay mi
 
 ```sh
 sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
-sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.1.0/airway-0.1.0-1.fc45.x86_64.rpm
+sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.2.0/airway-0.2.0-1.fc45.x86_64.rpm
 ```
 
 Airway checks your firewall on startup. If something is blocked, the tray menu says so and offers **Fix firewall…**. Each release also has the source RPM, which you can rebuild for other Fedora versions with `rpmbuild --rebuild` or `mock --rebuild`.
@@ -25,7 +25,7 @@ Airway checks your firewall on startup. If something is blocked, the tray menu s
 
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak install --user https://github.com/brent-holden/airway/releases/download/v0.1.0/airway-0.1.0.flatpak
+flatpak install --user https://github.com/brent-holden/airway/releases/download/v0.2.0/airway-0.2.0.flatpak
 flatpak run io.github.airway.Airway
 ```
 
@@ -35,7 +35,7 @@ In the sandbox Airway uses Avahi and firewalld over D-Bus. It can't change the h
 
 ```sh
 packaging/build-rpm.sh          # builds dist/airway-*.src.rpm and the binary RPM in a clean mock chroot
-sudo dnf install dist/airway-0.1.0-*.x86_64.rpm
+sudo dnf install dist/airway-0.2.0-*.x86_64.rpm
 airway-firewall enable          # open the ports for your local network (uses sudo)
 ```
 
@@ -67,6 +67,10 @@ sudo dnf install libavcodec-freeworld gstreamer1-plugin-libav              # sof
 
 The RPM requires `libavcodec-freeworld` (or RPM Fusion's `ffmpeg-libs`) and `gstreamer1-plugin-libav`, which gives `avdec_h264`. GPU decoding is optional but lighter. AMD GPUs need `mesa-va-drivers-freeworld` instead of the Intel driver. Airway prefers decoders in this order: `vah264dec`, `vaapih264dec`, `nvh264dec`, `avdec_h264`, then `openh264dec`. The log shows which one it picked (`video decoder: …`).
 
+## Password-protected AirPlay speakers
+
+Speakers with an AirPlay password (AirPort Express, an Apple TV with *Require Password*, shairport-sync with a password) show ⚠️ until you click them. Airway then asks for the password, checks it against the speaker, and saves it in `~/.config/airway/airplay-passwords.json` (readable only by you). From then on Airway plays to that speaker through its own password-enabled PipeWire sink, a `pw-cli` process that loads PipeWire's AirPlay module with `raop.password`. On-screen PIN verification (tvOS *device verification*) isn't supported by PipeWire's sender.
+
 ## AirPlay speakers say "not allowed"
 
 Apple TVs, HomePods and Macs only accept AirPlay from senders their access setting allows, and the defaults exclude a Linux machine. They answer `403 Forbidden`. Airway checks each speaker (a handshake only, nothing plays), marks refusing ones "(not allowed)" in the menu, and **Show details…** says what to change:
@@ -93,8 +97,8 @@ Selected destinations get a 🟢 on the left (🟡 while a Chromecast is still c
 
 - **Send audio to**: tick one or more AirPlay or Chromecast destinations. Several Chromecasts play in sync. If the ones you tick make up a whole Google Home speaker group, Airway casts to the group, which Google keeps in sync itself. Any other combination is synchronised by Airway: each speaker reports its playback position every 2 seconds, Airway works out each speaker's delay, and it brings the slower ones in line by skipping MP3 frames in their feed, which makes them jump ahead without stalling. In testing, two Nest Hubs that started a second apart stayed within about 10 ms of each other. Mixing AirPlay and Chromecast can't be synced; their latencies differ by seconds. Ticking several creates a PipeWire combine-sink. *This computer* puts audio back where it was. Expect latency of about 2 s to AirPlay and 3–5 s to Chromecast; both protocols buffer by design, so this suits music better than video. If someone else starts casting to a Chromecast you're using, Airway drops it and notes why in the menu.
 - **AirPlay receiver**: off by default, so nothing listens on the network until you turn it on. 🟢 means it's listening. While an iPad is mirroring, a window opens:
-  - double-click or <kbd>F11</kbd> toggles fullscreen
-  - <kbd>Esc</kbd> leaves fullscreen
+  - double-click, <kbd>F11</kbd> or the full-screen button (it appears when you move the mouse) toggles full screen
+  - <kbd>Esc</kbd> leaves full screen; the mouse pointer hides itself in full screen
   - closing the window disconnects the iPad
 - **Settings**: rename the receiver, fullscreen by default, group speakers by type, remember the audio destination across restarts, start at login.
 
@@ -154,6 +158,7 @@ cargo run --example route_test -- <sinkA> <sinkB> # audio routing using two loca
 cargo run --example cast_test -- "Living Room speaker" 15  # live Cast session to a named device
 cargo run --example airplay_probe                  # which AirPlay speakers accept this computer
 cargo run --example multizone -- "Group name"      # members of a Cast speaker group
+cargo run --example airplay_password_test          # password-protected AirPlay against a stand-in receiver
 ```
 
 `fake_ipad` acts like an iPad. It runs the RTSP, pairing and FairPlay handshake, does SETUP, then streams encrypted H.264 test video and AAC audio, and answers timing requests. Its one shortcut: there's no Apple FairPlay *sender* outside Apple devices, so it derives the expected session key with the same FairPlay code rather than producing a genuine Apple `ekey`.

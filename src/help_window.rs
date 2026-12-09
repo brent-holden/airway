@@ -164,3 +164,61 @@ pub fn rename(app: &gtk::Application, current: &str, on_save: impl Fn(String) + 
     window.present();
     entry.grab_focus();
 }
+
+/// Password prompt for a password-protected AirPlay speaker.
+pub fn password(app: &gtk::Application, label: &str, wrong: bool, on_ok: impl Fn(String) + 'static) {
+    let window = gtk::Window::builder()
+        .application(app)
+        .title(format!("AirPlay password for {label}"))
+        .default_width(420)
+        .resizable(false)
+        .build();
+    let vbox = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(12)
+        .margin_top(18)
+        .margin_bottom(18)
+        .margin_start(18)
+        .margin_end(18)
+        .build();
+    let text = if wrong {
+        format!("That password was rejected by {label}. Try again:")
+    } else {
+        format!("{label} is protected with an AirPlay password. Airway will remember it.")
+    };
+    let hint = gtk::Label::builder().label(text).wrap(true).xalign(0.0).build();
+    if wrong {
+        hint.add_css_class("error");
+    }
+    let entry = gtk::PasswordEntry::builder().show_peek_icon(true).activates_default(true).build();
+    let buttons = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).halign(gtk::Align::End).build();
+    let cancel = gtk::Button::with_label("Cancel");
+    let ok = gtk::Button::with_label("Connect");
+    ok.add_css_class("suggested-action");
+    buttons.append(&cancel);
+    buttons.append(&ok);
+    vbox.append(&hint);
+    vbox.append(&entry);
+    vbox.append(&buttons);
+    window.set_child(Some(&vbox));
+    window.set_default_widget(Some(&ok));
+    let w = window.downgrade();
+    cancel.connect_clicked(move |_| {
+        if let Some(w) = w.upgrade() {
+            w.close();
+        }
+    });
+    let w = window.downgrade();
+    let e = entry.clone();
+    ok.connect_clicked(move |_| {
+        let pw = e.text().to_string();
+        if !pw.is_empty() {
+            on_ok(pw);
+        }
+        if let Some(w) = w.upgrade() {
+            w.close();
+        }
+    });
+    window.present();
+    entry.grab_focus();
+}
