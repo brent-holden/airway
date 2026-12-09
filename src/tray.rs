@@ -245,7 +245,7 @@ impl ksni::Tray for Tray {
             StandardItem {
                 label: format!(
                     "{}  AirPlay receiver: \"{}\"",
-                    if v.receiver_on { "\u{2705}" } else { "\u{2003}\u{2009}" },
+                    if v.receiver_on { "🟢" } else { "\u{2003}\u{2009}" },
                     v.receiver_name
                 ),
                 activate: Box::new(|t: &mut Tray| t.send(Command::ToggleReceiver)),

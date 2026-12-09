@@ -92,7 +92,7 @@ Tray menu:
 Selected destinations get a 🟢 on the left (🟡 while a Chromecast is still connecting), and their AirPlay or Chromecast glyph on the right turns blue or teal. Speakers that refuse this computer show a ⚠️; the warning at the top of the menu and **Show details…** explain why, and clicking the speaker shows how to fix it.
 
 - **Send audio to**: tick one or more AirPlay or Chromecast destinations. If the Chromecasts you tick make up a whole speaker group from the Google Home app, Airway casts to the group, because only Google's multi-room playback keeps several Chromecasts in sync. Other combinations play independently and may drift; the menu suggests making a group. Ticking several creates a PipeWire combine-sink. *This computer* puts audio back where it was. Expect latency of about 2 s to AirPlay and 3–5 s to Chromecast; both protocols buffer by design, so this suits music better than video. If someone else starts casting to a Chromecast you're using, Airway drops it and notes why in the menu.
-- **AirPlay receiver**: off by default, so nothing listens on the network until you turn it on. ✅ means it's listening. While an iPad is mirroring, a window opens:
+- **AirPlay receiver**: off by default, so nothing listens on the network until you turn it on. 🟢 means it's listening. While an iPad is mirroring, a window opens:
   - double-click or <kbd>F11</kbd> toggles fullscreen
   - <kbd>Esc</kbd> leaves fullscreen
   - closing the window disconnects the iPad
