@@ -297,6 +297,7 @@ impl Base {
         setup.insert("sourceVersion".into(), s("690.7.1"));
         setup.insert("statsCollectionEnabled".into(), Value::Boolean(false));
         let r = c.plist_request("SETUP", &uri, "RTSP/1.0", "", &setup).await?;
+        log::debug!("SETUP -> {} {:?}", r.status, r.plist());
         if r.status != 200 {
             bail!("the Apple TV rejected SETUP ({})", r.status);
         }
@@ -323,6 +324,7 @@ impl Base {
     pub async fn record(&mut self) -> Result<()> {
         let uri = self.uri.clone();
         let r = self.conn.request("RECORD", &uri, "RTSP/1.0", "", None, &[]).await?;
+        log::debug!("RECORD -> {}", r.status);
         if r.status != 200 {
             bail!("the Apple TV rejected RECORD ({})", r.status);
         }
@@ -360,6 +362,7 @@ impl PlaySession {
     /// Connects, verifies, sets up and starts playing `url` on the Apple TV.
     pub async fn start(addr: SocketAddr, iface: Option<&str>, cred: &Credentials, url: &str, name: &str) -> Result<Self> {
         let mut b = Base::open(addr, iface, cred, name).await?;
+        b.feedback().await?;
         b.record().await?;
         let c = &mut b.conn;
         let s = |v: &str| Value::String(v.into());
@@ -373,6 +376,16 @@ impl PlaySession {
         play.insert("playbackRestrictions".into(), Value::Integer(0u64.into()));
         play.insert("volume".into(), Value::Real(1.0));
         play.insert("rate".into(), Value::Real(1.0));
+        // The full set pyatv sends (some tvOS versions are picky).
+        let i = |v: i64| Value::Integer(v.into());
+        play.insert("secureConnectionMs".into(), i(22));
+        play.insert("infoMs".into(), i(122));
+        play.insert("connectMs".into(), i(18));
+        play.insert("authMs".into(), i(0));
+        play.insert("bonjourMs".into(), i(0));
+        play.insert("postAuthMs".into(), i(0));
+        play.insert("referenceRestrictions".into(), i(3));
+        play.insert("osBuildVersion".into(), s("20G1116"));
         play.insert("clientBundleID".into(), s("io.github.airway.Airway"));
         play.insert("clientProcName".into(), s("Airway"));
         play.insert("model".into(), s("iPhone14,3"));
@@ -381,6 +394,7 @@ impl PlaySession {
         let mut last = 0;
         for attempt in 0..3 {
             let r = c.plist_request("POST", "/play", "HTTP/1.1", play_headers, &play).await?;
+            log::debug!("POST /play -> {}", r.status);
             last = r.status;
             if r.status == 200 {
                 break;
@@ -391,11 +405,17 @@ impl PlaySession {
         if last != 200 {
             bail!("the Apple TV wouldn't start playback ({last})");
         }
-        // Without this the Apple TV starts paused.
+        // As pyatv: properties, then rate=1 (otherwise it starts paused).
+        let mut d = Dictionary::new();
+        d.insert("value".into(), Value::Boolean(true));
+        let r = c.plist_request("PUT", "/setProperty?isInterestedInDateRange", "RTSP/1.0", "", &d).await;
+        log::debug!("setProperty isInterestedInDateRange -> {:?}", r.map(|r| r.status));
         let mut d = Dictionary::new();
         d.insert("value".into(), Value::Integer(0i64.into()));
-        let _ = c.plist_request("PUT", "/setProperty?actionAtItemEnd", "RTSP/1.0", "", &d).await;
-        let _ = c.request("POST", "/rate?value=1.000000", "RTSP/1.0", "", None, &[]).await;
+        let r = c.plist_request("PUT", "/setProperty?actionAtItemEnd", "RTSP/1.0", "", &d).await;
+        log::debug!("setProperty actionAtItemEnd -> {:?}", r.map(|r| r.status));
+        let r = c.request("POST", "/rate?value=1.000000", "RTSP/1.0", "", None, &[]).await;
+        log::debug!("rate -> {:?}", r.map(|r| r.status));
         Ok(Self { base: Some(b) })
     }
 
@@ -405,6 +425,15 @@ impl PlaySession {
         let b = self.base.as_mut().context("session closed")?;
         b.feedback().await?;
         let r = b.conn.request("GET", "/playback-info", "HTTP/1.1", "", None, &[]).await?;
+        if let Some(d) = r.plist() {
+            let brief: Vec<String> = ["duration", "position", "rate", "readyToPlay", "playbackBufferEmpty", "playbackLikelyToKeepUp", "error"]
+                .iter()
+                .filter_map(|k| d.get(*k).map(|v| format!("{k}={v:?}")))
+                .collect();
+            log::debug!("apple tv playback-info ({}): {}", r.status, brief.join(" "));
+        } else {
+            log::debug!("apple tv playback-info ({}): no body", r.status);
+        }
         if let Some(err) = r.plist().and_then(|d| d.get("error").cloned()) {
             let code = err.as_dictionary().and_then(|e| e.get("code")).and_then(Value::as_signed_integer).unwrap_or(0);
             bail!("the Apple TV couldn't play the stream (error {code})");

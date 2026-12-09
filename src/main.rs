@@ -833,6 +833,8 @@ async fn controller(
     let mut tick = tokio::time::interval(std::time::Duration::from_secs(10));
     let mut ticks = 0u64;
     let mut mirror_tick = tokio::time::interval(std::time::Duration::from_secs(2));
+    // Don't "catch up" on ticks missed while not mirroring.
+    mirror_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
     loop {
         tokio::select! {

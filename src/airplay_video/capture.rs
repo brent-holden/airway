@@ -213,15 +213,19 @@ impl Mirror {
 async fn serve(listener: TcpListener, dir: PathBuf, token: String, allowed: Arc<Mutex<Option<IpAddr>>>) {
     loop {
         let Ok((sock, peer)) = listener.accept().await else { continue };
-        let ok = *allowed.lock().unwrap() == Some(peer.ip().to_canonical()) || peer.ip().to_canonical().is_loopback();
+        let ip = peer.ip().to_canonical();
+        let ok = *allowed.lock().unwrap() == Some(ip) || ip.is_loopback();
+        log::info!("mirror stream: connection from {ip}{}", if ok { "" } else { " (not allowed)" });
         let (dir, token) = (dir.clone(), token.clone());
         tokio::spawn(async move {
-            let _ = handle(sock, ok, &dir, &token).await;
+            if let Err(e) = handle(sock, ok, &dir, &token, ip).await {
+                log::debug!("mirror stream client {ip}: {e}");
+            }
         });
     }
 }
 
-async fn handle(mut sock: TcpStream, allowed: bool, dir: &std::path::Path, token: &str) -> Result<()> {
+async fn handle(mut sock: TcpStream, allowed: bool, dir: &std::path::Path, token: &str, ip: IpAddr) -> Result<()> {
     // Keep-alive: AVPlayer reuses the connection for playlist + segments.
     let mut buf = vec![];
     loop {
@@ -236,23 +240,52 @@ async fn handle(mut sock: TcpStream, allowed: bool, dir: &std::path::Path, token
         let end = buf.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
         let req = String::from_utf8_lossy(&buf[..end]).to_string();
         buf.drain(..end + 4);
-        let path = req.lines().next().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("").to_string();
+        let mut first = req.lines().next().unwrap_or("").split_whitespace();
+        let method = first.next().unwrap_or("").to_string();
+        let path = first.next().unwrap_or("").to_string();
+        let range = req.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("range:").map(|v| v.trim().to_string()));
         let file = path.strip_prefix(&format!("/{token}/")).filter(|f| !f.contains('/') && !f.contains(".."));
         let (status, ctype, body) = match (allowed, file) {
             (true, Some(f)) => match tokio::fs::read(dir.join(f)).await {
                 Ok(b) => {
-                    let ct = if f.ends_with(".m3u8") { "application/vnd.apple.mpegurl" } else { "video/mp2t" };
+                    let ct = if f.ends_with(".m3u8") {
+                        "application/vnd.apple.mpegurl"
+                    } else if f.ends_with(".mp4") {
+                        "video/mp4"
+                    } else {
+                        "video/mp2t"
+                    };
                     ("200 OK", ct, b)
                 }
                 Err(_) => ("404 Not Found", "text/plain", vec![]),
             },
             _ => ("403 Forbidden", "text/plain", vec![]),
         };
+        // Byte ranges (AVPlayer asks for them).
+        let (status, body, extra) = match (status, range.as_deref().and_then(parse_range)) {
+            ("200 OK", Some((start, end))) if start < body.len() => {
+                let end = end.unwrap_or(body.len() - 1).min(body.len() - 1);
+                let part = body[start..=end].to_vec();
+                ("206 Partial Content", part, format!("Content-Range: bytes {start}-{end}/{}\r\n", body.len()))
+            }
+            (s, _) => (s, body, String::new()),
+        };
+        log::debug!("mirror stream: {ip} {method} {path}{} -> {status} ({} bytes)", range.as_deref().map(|r| format!(" [{r}]")).unwrap_or_default(), body.len());
         let head = format!(
-            "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\n",
+            "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\n{extra}Accept-Ranges: bytes\r\n\
+             Cache-Control: no-cache\r\nAccess-Control-Allow-Origin: *\r\nConnection: keep-alive\r\n\r\n",
             body.len()
         );
         sock.write_all(head.as_bytes()).await?;
-        sock.write_all(&body).await?;
+        if method != "HEAD" {
+            sock.write_all(&body).await?;
+        }
     }
+}
+
+/// "bytes=START-[END]"
+fn parse_range(v: &str) -> Option<(usize, Option<usize>)> {
+    let r = v.strip_prefix("bytes=")?;
+    let (a, b) = r.split_once('-')?;
+    Some((a.trim().parse().ok()?, b.trim().parse().ok()))
 }
