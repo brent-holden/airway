@@ -12,23 +12,9 @@ Airway is written in Rust. The AirPlay receiver is a from-scratch implementation
 
 ## Install
 
-### Fedora RPM (recommended)
+### Flatpak (recommended, any distribution)
 
-```sh
-sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm   # recommended
-sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.5.1/airway-0.5.1-1.fc45.x86_64.rpm
-```
-
-**Enable [RPM Fusion](https://rpmfusion.org/Configuration) first (the first line) if you want screen mirroring.** Airway installs and plays audio without it, but Fedora's own video codecs aren't good enough for mirroring:
-
-- **Mirroring from an iPad** shows a garbled picture. iOS sends H.264 High profile, which Fedora can't decode.
-- **Mirroring to an Apple TV** works, but falls back to a slower, lower-quality software encoder that uses more CPU.
-
-With RPM Fusion enabled, installing Airway pulls in the right codecs automatically. If you add RPM Fusion later, run `sudo dnf install libavcodec-freeworld gstreamer1-plugins-ugly`. See [Video codecs](#video-codecs) for GPU acceleration.
-
-### Flatpak (any distribution)
-
-No RPM Fusion needed: the GNOME runtime's codec extensions provide H.264, AAC and Intel GPU decoding.
+The easiest way to get everything working: the Flatpak brings its own video codecs (H.264, AAC, Intel GPU decoding), so there's nothing else to install, and it's the same on every distribution. To update, install the new release's `.flatpak` the same way.
 
 **On Ubuntu and Debian**, install Flatpak first (Fedora already has it):
 
@@ -56,6 +42,22 @@ The sandboxed app can't change your firewall itself. **❗ Fix firewall…** ope
 
 On Ubuntu, Airway can't see ufw's rules from its sandbox, so it shows *⚠️ The firewall (ufw) may block Airway* until an Apple TV or Chromecast has actually streamed from your computer. ufw is off by default on Ubuntu; if you haven't turned it on, there's nothing to do.
 
+### Fedora RPM
+
+If you prefer a native package on Fedora:
+
+```sh
+sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm   # recommended
+sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.5.1/airway-0.5.1-1.fc45.x86_64.rpm
+```
+
+**Enable [RPM Fusion](https://rpmfusion.org/Configuration) first (the first line) if you want screen mirroring.** Airway installs and plays audio without it, but Fedora's own video codecs aren't good enough for mirroring:
+
+- **Mirroring from an iPad** shows a garbled picture. iOS sends H.264 High profile, which Fedora can't decode.
+- **Mirroring to an Apple TV** works, but falls back to a slower, lower-quality software encoder that uses more CPU.
+
+With RPM Fusion enabled, installing Airway pulls in the right codecs automatically. If you add RPM Fusion later, run `sudo dnf install libavcodec-freeworld gstreamer1-plugins-ugly`. See [Video codecs](#video-codecs) for GPU acceleration.
+
 ### First run
 
 1. Launch **Airway** from the app grid.
@@ -66,13 +68,13 @@ Other ways to install (from source, per-user, other Fedora versions) are under [
 
 ### Uninstalling
 
-- **RPM:** `sudo dnf remove airway` also removes Airway's firewall rules.
-- **Flatpak:** Flatpak apps can't clean up the host firewall, so if you opened ports with the command from **Show details…**, remove them first, then the app and its data:
+- **Flatpak:** Flatpak apps can't clean up the host firewall, so if you opened ports with the command from **❗ Fix firewall…**, remove them first, then the app and its data:
 
   ```sh
   sudo bash ~/.var/app/io.github.brent_holden.Airway/data/airway/airway-firewall disable
   flatpak uninstall --user --delete-data io.github.brent_holden.Airway
   ```
+- **RPM:** `sudo dnf remove airway` also removes Airway's firewall rules.
 
 Settings (pairings, passwords, receiver identity) for the RPM stay in `~/.config/airway` and `~/.local/share/airway`; delete those folders for a clean slate.
 
