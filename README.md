@@ -69,7 +69,7 @@ The RPM requires `libavcodec-freeworld` (or RPM Fusion's `ffmpeg-libs`) and `gst
 
 ## Screen mirroring and audio to Apple TVs
 
-Apple TVs on tvOS 27 refuse older-style AirPlay from a Linux computer, but accept a **paired** AirPlay 2 sender. Click a 🔒 Apple TV in **Send audio to** or **Mirror screen to**. The TV shows a 4-digit code, you type it in once, and Airway remembers the pairing (in `~/.config/airway/appletv-pairings.json`, readable only by you).
+Apple TVs on tvOS 27 refuse older-style AirPlay from a Linux computer, but accept a **paired** AirPlay 2 sender. Click a 🔢 Apple TV in **Send audio to** or **Mirror screen to**. The TV shows a 4-digit code, you type it in once, and Airway remembers the pairing (in `~/.config/airway/appletv-pairings.json`, readable only by you).
 
 - **Audio** uses AirPlay 2: Airway creates a PipeWire output for the Apple TV and streams it as encrypted RTP. It works in multi-room like any other speaker.
 - **Mirror screen to** opens GNOME's screen-sharing picker. Your screen (or one window) and your desktop sound go to the TV, with about 2–4 s of delay, as a live HLS stream that the Apple TV plays. Click the TV again to stop. Tested on tvOS 27.2. Modern tvOS needs the AirPlay 2 "play queue" flow (a remote-control stream plus `/command` with `insertPlayQueueItem`), following [pyatv PR #2846](https://github.com/postlund/pyatv/pull/2846).
@@ -84,13 +84,13 @@ Under the hood this is Apple's "AirPlay code" pairing (SRP-6a with the 2048-bit 
 
 ## Password-protected AirPlay speakers
 
-Speakers with an AirPlay password (AirPort Express, an Apple TV with *Require Password*, shairport-sync with a password) show ⚠️ until you click them. Airway then asks for the password, checks it against the speaker, and saves it in `~/.config/airway/airplay-passwords.json` (readable only by you). From then on Airway plays to that speaker through its own password-enabled PipeWire sink, a `pw-cli` process that loads PipeWire's AirPlay module with `raop.password`. On-screen PIN verification (tvOS *device verification*) isn't supported by PipeWire's sender.
+Speakers with an AirPlay password (AirPort Express, shairport-sync with a password) show 🔒 until you click them. Airway then asks for the password, checks it against the speaker, and saves it in `~/.config/airway/airplay-passwords.json` (readable only by you). From then on Airway plays to that speaker through its own password-enabled PipeWire sink, a `pw-cli` process that loads PipeWire's AirPlay module with `raop.password`. On-screen PIN verification (tvOS *device verification*) isn't supported by PipeWire's sender.
 
 ## Apple devices refusing AirPlay (403)
 
 Apple devices on **version 27** (tvOS, HomePod and macOS 27, released September 2026) refuse older-style AirPlay (RAOP) from non-Apple senders with `403 Forbidden`, whatever their *Allow Access* setting says. PipeWire's AirPlay output speaks exactly that, so these devices show ⚠️ or 🔒 in the menu:
 
-- **Apple TVs:** click them to **pair** (a 4-digit code on the TV, once). Airway then uses AirPlay 2, which tvOS 27 still accepts. Screen mirroring works this way, and paired audio is being tested.
+- **Apple TVs:** click them to **pair** (a 4-digit code on the TV, once). Airway then uses AirPlay 2, which tvOS 27 still accepts. Screen mirroring and audio both work this way.
 - **HomePods and Macs on 27** need AirPlay 2 support for audio, which isn't in Airway yet.
 - **On older versions**, 403 means the device's access setting excludes this computer. Choose *Anyone on the Same Network* (Apple TV: Settings → AirPlay and HomeKit → Allow Access; HomePod: Home app → Home Settings → Speakers & TV; Mac: System Settings → General → AirDrop & Handoff → AirPlay Receiver).
 
@@ -106,7 +106,7 @@ Airway checks for the problems that most often make AirPlay and Chromecast "just
 
 Tray menu:
 
-Selected destinations get a 🟢 on the left (🟡 while connecting), and their AirPlay or Chromecast glyph on the right turns blue or teal. 🔒 means a code is needed: click it to pair an Apple TV with the PIN it shows, or to enter a speaker's AirPlay password. ⚠️ means something else is wrong; the warning at the top of the menu and **Show details…** explain what.
+Selected destinations get a 🟢 on the left (🟡 while connecting), and their AirPlay or Chromecast glyph on the right turns blue or teal. 🔢 means a PIN is needed: click it to pair an Apple TV with the code it shows. 🔒 means an AirPlay password is needed: click it to enter it. ⚠️ means something else is wrong; the warning at the top of the menu and **Show details…** explain what.
 
 - **Send audio to**: tick one or more AirPlay or Chromecast destinations. Several Chromecasts play in sync. If the ones you tick make up a whole Google Home speaker group, Airway casts to the group, which Google keeps in sync itself. Any other combination is synchronised by Airway: each speaker reports its playback position every 2 seconds, Airway works out each speaker's delay, and it brings the slower ones in line by skipping MP3 frames in their feed, which makes them jump ahead without stalling. In testing, two Nest Hubs that started a second apart stayed within about 10 ms of each other. Mixing AirPlay and Chromecast can't be synced; their latencies differ by seconds. Ticking several creates a PipeWire combine-sink. *This computer* puts audio back where it was. Expect latency of about 2 s to AirPlay and 3–5 s to Chromecast; both protocols buffer by design, so this suits music better than video. If someone else starts casting to a Chromecast you're using, Airway drops it and notes why in the menu.
 - **AirPlay receiver**: off by default, so nothing listens on the network until you turn it on. 🟢 means it's listening. While an iPad is mirroring, a window opens:

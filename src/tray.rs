@@ -56,9 +56,10 @@ pub struct View {
     pub cast_playing: std::collections::HashSet<String>,
     /// Apple TV node being mirrored to, and whether it's playing yet.
     pub mirroring: Option<(String, bool)>,
-    /// AirPlay nodes that need a code first: unpaired Apple TVs (PIN) or
-    /// password-protected speakers.
-    pub locked: std::collections::HashSet<String>,
+    /// AirPlay nodes that need a PIN first (unpaired Apple TVs).
+    pub needs_pin: std::collections::HashSet<String>,
+    /// AirPlay nodes that need a password first.
+    pub needs_password: std::collections::HashSet<String>,
     pub receiver_pin_on: bool,
     /// Apple TVs that still need pairing for screen mirroring.
     pub unpaired_tvs: std::collections::HashSet<String>,
@@ -113,8 +114,10 @@ enum Light {
     Off,
     Connecting,
     On,
-    /// Needs a PIN (pairing) or password: click to enter it.
-    Locked,
+    /// Needs a PIN (Apple TV pairing): click to enter the code it shows.
+    Pin,
+    /// Needs an AirPlay password: click to enter it.
+    Password,
     /// Something else is wrong (see the details at the top).
     Blocked,
 }
@@ -124,7 +127,8 @@ impl Light {
         match self {
             Light::On => "🟢",
             Light::Connecting => "🟡",
-            Light::Locked => "🔒",
+            Light::Pin => "🔢",
+            Light::Password => "🔒",
             Light::Blocked => "\u{26a0}\u{fe0f}",
             // Unselected: blank space the width of an emoji so names align.
             Light::Off => "\u{2003}\u{2009}",
@@ -230,7 +234,8 @@ impl ksni::Tray for Tray {
         let item = |(name, icon, key): (String, &'static str, String)| {
             let selected = v.targets.contains(&key);
             let (light, name) = match v.refused.get(&key) {
-                _ if !selected && v.locked.contains(&key) => (Light::Locked, name),
+                _ if !selected && v.needs_password.contains(&key) => (Light::Password, name),
+                _ if !selected && v.needs_pin.contains(&key) => (Light::Pin, name),
                 Some(_) if !selected => (Light::Blocked, name),
                 _ if selected && key.starts_with("cast:") && !v.cast_playing.contains(&key) => (Light::Connecting, name),
                 _ if selected => (Light::On, name),
@@ -267,7 +272,7 @@ impl ksni::Tray for Tray {
                     Some((n, true)) if *n == d.node => Light::On,
                     Some((n, false)) if *n == d.node => Light::Connecting,
                     // (Audio "refused" doesn't apply: video uses pairing.)
-                    _ if v.unpaired_tvs.contains(&d.node) => Light::Locked,
+                    _ if v.unpaired_tvs.contains(&d.node) => Light::Pin,
                     _ => Light::Off,
                 };
                 let cmd = if matches!(light, Light::On | Light::Connecting) {
