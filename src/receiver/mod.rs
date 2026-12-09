@@ -50,6 +50,8 @@ pub enum UiRequest {
     ShowAbout,
     /// Ask for a new receiver name.
     RenameReceiver(String),
+    /// Ask for the PIN an Apple TV is showing.
+    AskPin { node: String, label: String },
     /// Ask for an AirPlay speaker's password.
     AskPassword { node: String, label: String, wrong: bool },
     /// Open a file with the user's default app (via the portal in Flatpak).

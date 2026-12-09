@@ -253,6 +253,8 @@ async fn service_ports(
 
 pub struct Inputs {
     pub receiver_on: bool,
+    /// Apple TVs (screen mirroring fetches from us and sends timing).
+    pub video: Vec<(String, IpAddr)>,
     pub airplay: Vec<(String, IpAddr)>,
     pub cast: Vec<(String, IpAddr)>,
 }
@@ -335,6 +337,26 @@ pub async fn firewall_issues(inp: &Inputs) -> Vec<Issue> {
                  which your firewall (zone \"{}\") rejects from: {}. Audio would stutter, drift or stop.\n\n{fix}",
                 fw.zone,
                 ap_blocked.join(", ")
+            ),
+            fix: Fix::Firewall,
+        });
+    }
+    let mut tv_blocked: Vec<String> = vec![];
+    for (proto, port) in [(Proto::Tcp, 8091), (Proto::Udp, 7014)] {
+        for n in blocked_from(&inp.video, proto, port) {
+            if !tv_blocked.contains(&n) {
+                tv_blocked.push(n);
+            }
+        }
+    }
+    if !tv_blocked.is_empty() {
+        issues.push(Issue {
+            title: "Firewall blocks screen mirroring".into(),
+            detail: format!(
+                "Apple TVs fetch the mirrored screen from this computer on TCP port 8091 and send timing on UDP \
+                 port 7014, which your firewall (zone \"{}\") rejects from: {}.\n\n{fix}",
+                fw.zone,
+                tv_blocked.join(", ")
             ),
             fix: Fix::Firewall,
         });

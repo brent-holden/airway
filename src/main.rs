@@ -1,4 +1,5 @@
 use airway::cast::{CastEvent, CastManager, discovery, stream::CAST_SINK};
+use airway::airplay_video::{self, Pairings, capture, hap, session};
 use airway::raop_password::{PasswordSink, Passwords};
 use airway::{audio_out, config, diagnose, help_window, icons, raop_password, raop_probe, receiver, tray, video};
 
@@ -65,6 +66,15 @@ struct Controller {
     pw_sinks: std::collections::HashMap<String, PasswordSink>,
     /// AirPlay nodes known to require a password.
     needs_password: std::collections::HashSet<String>,
+    pairings: Pairings,
+    pending_pair: Option<(String, session::Conn, hap::PairSetup)>,
+    mirror: Option<MirrorState>,
+}
+
+struct MirrorState {
+    capture: capture::Mirror,
+    session: session::PlaySession,
+    prev_targets: Vec<String>,
 }
 
 impl Controller {
@@ -338,6 +348,34 @@ impl Controller {
                     }
                 }
             }
+            Command::MirrorTo(node) => {
+                if let Err(e) = self.mirror_to(node).await {
+                    log::error!("screen mirroring: {e:#}");
+                    self.view.mirroring = None;
+                    self.view.audio_error = Some(format!("Mirroring: {e:#}"));
+                }
+            }
+            Command::StopMirror => self.stop_mirror().await,
+            Command::SubmitPin { node, pin } => {
+                if let Some((n, conn, ps)) = self.pending_pair.take() {
+                    if n == node {
+                        match session::pair_finish(conn, ps, &pin).await {
+                            Ok(cred) => {
+                                let dev = self.view.devices.iter().find(|d| d.node == node).cloned();
+                                if let Some(id) = dev.as_ref().and_then(airplay_video::device_id) {
+                                    log::info!("paired with {}", dev.as_ref().unwrap().label);
+                                    self.pairings.set(&id, Some(cred));
+                                }
+                                return Box::pin(self.command(Command::MirrorTo(node))).await;
+                            }
+                            Err(e) => {
+                                log::warn!("pairing: {e:#}");
+                                self.view.audio_error = Some(format!("Pairing failed: {e:#}"));
+                            }
+                        }
+                    }
+                }
+            }
             Command::RenameReceiver => {
                 let _ = self.ui.send(UiRequest::RenameReceiver(self.cfg.receiver_name.clone())).await;
             }
@@ -385,6 +423,81 @@ impl Controller {
         true
     }
 
+    /// Starts mirroring to an Apple TV (pairing first if needed).
+    async fn mirror_to(&mut self, node: String) -> Result<()> {
+        self.stop_mirror().await;
+        let dev = self.view.devices.iter().find(|d| d.node == node).cloned().ok_or_else(|| anyhow::anyhow!("Apple TV not found"))?;
+        let ip = dev.ip.ok_or_else(|| anyhow::anyhow!("no address for {}", dev.label))?;
+        let id = airplay_video::device_id(&dev).ok_or_else(|| anyhow::anyhow!("no id for {}", dev.label))?;
+        let addr = std::net::SocketAddr::new(ip, dev.port);
+        let iface = airway::net::route_iface(ip).filter(|i| !i.starts_with("tailscale"));
+        let lan = airway::net::default_route().map(|(i, _)| i);
+        let iface = iface.or(lan);
+        let Some(cred) = self.pairings.get(&id).cloned() else {
+            // First time: the TV shows a PIN; ask for it, then come back here.
+            let (conn, ps) = session::pair_start(addr, iface.as_deref()).await?;
+            self.pending_pair = Some((node.clone(), conn, ps));
+            let _ = self.ui.send(UiRequest::AskPin { node, label: dev.label.clone() }).await;
+            return Ok(());
+        };
+
+        self.view.mirroring = Some((node.clone(), false));
+        self.push_view().await;
+        let (cast, restore) = capture::pick_screen(self.cfg.screen_restore_token.clone()).await?;
+        if restore.is_some() {
+            self.cfg.screen_restore_token = restore;
+            self.cfg.save();
+        }
+        // Desktop audio goes to the TV with the picture.
+        let _ = audio_out::pactl(&[
+            "load-module",
+            "module-null-sink",
+            &format!("sink_name={}", capture::MIRROR_SINK),
+            "sink_properties=device.description=Screen-mirroring",
+            "rate=48000",
+            "channels=2",
+        ])
+        .await;
+        let prev_targets = self.view.targets.clone();
+        let _ = audio_out::apply(&[capture::MIRROR_SINK.to_string()], self.cfg.local_sink.as_deref()).await;
+        let cap = capture::Mirror::start(Some(cast), false, iface.as_deref().unwrap_or("")).await?;
+        cap.wait_ready().await?;
+        let local = iface.as_deref().and_then(|i| airway::net::iface_addr(i, ip)).unwrap_or(ip);
+        let url = cap.url_for(ip, local);
+        log::info!("mirroring to {} via {url}", dev.label);
+        let sess = match session::PlaySession::start(addr, iface.as_deref(), &cred, &url, &self.cfg.receiver_name).await {
+            Ok(s) => s,
+            Err(e) => {
+                cap.stop();
+                self.restore_after_mirror(prev_targets).await;
+                return Err(e);
+            }
+        };
+        self.mirror = Some(MirrorState { capture: cap, session: sess, prev_targets });
+        self.view.mirroring = Some((node, true));
+        Ok(())
+    }
+
+    async fn restore_after_mirror(&mut self, prev: Vec<String>) {
+        let mods = audio_out::pactl(&["list", "short", "modules"]).await.unwrap_or_default();
+        self.set_targets(prev).await;
+        for l in mods.lines().filter(|l| l.contains(&format!("sink_name={}", capture::MIRROR_SINK))) {
+            if let Some(id) = l.split_whitespace().next() {
+                let _ = audio_out::pactl(&["unload-module", id]).await;
+            }
+        }
+    }
+
+    async fn stop_mirror(&mut self) {
+        self.view.mirroring = None;
+        if let Some(m) = self.mirror.take() {
+            log::info!("stopping screen mirroring");
+            m.session.stop().await;
+            m.capture.stop();
+            self.restore_after_mirror(m.prev_targets).await;
+        }
+    }
+
     fn saved_password(&self, dev: &audio_out::AirPlaySink) -> Option<String> {
         let name = raop_password::raop_name(dev.args.as_ref()?)?;
         self.passwords.get(&name).map(str::to_string)
@@ -421,6 +534,13 @@ impl Controller {
         let inp = diagnose::Inputs {
             receiver_on: self.receiver.is_some(),
             airplay: self.view.devices.iter().filter_map(|d| Some((d.label.clone(), d.ip?))).collect(),
+            video: self
+                .view
+                .devices
+                .iter()
+                .filter(|d| airplay_video::is_video_device(d))
+                .filter_map(|d| Some((d.label.clone(), d.ip?)))
+                .collect(),
             cast: self.view.casts.iter().map(|d| (d.name.clone(), d.addr)).collect(),
         };
         let mut issues = diagnose::firewall_issues(&inp).await;
@@ -536,6 +656,9 @@ async fn controller(
         passwords: Passwords::load(),
         pw_sinks: Default::default(),
         needs_password: Default::default(),
+        pairings: Pairings::load(),
+        pending_pair: None,
+        mirror: None,
     };
 
     if let Err(e) = audio_out::ensure_discovery().await {
@@ -595,6 +718,7 @@ async fn controller(
 
     let mut tick = tokio::time::interval(std::time::Duration::from_secs(10));
     let mut ticks = 0u64;
+    let mut mirror_tick = tokio::time::interval(std::time::Duration::from_secs(2));
     let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
     loop {
         tokio::select! {
@@ -604,6 +728,17 @@ async fn controller(
             Some(ev) = events_rx.recv() => c.event(ev),
             Some(ev) = cast_rx.recv() => c.cast_event(ev).await,
             Some(d) = casts_rx.recv() => c.view.casts = d,
+            _ = mirror_tick.tick(), if c.mirror.is_some() => {
+                let failed = match c.mirror.as_mut() {
+                    Some(m) => m.session.tick().await.err(),
+                    None => None,
+                };
+                if let Some(e) = failed {
+                    log::warn!("screen mirroring ended: {e:#}");
+                    c.stop_mirror().await;
+                    c.view.audio_error = Some(format!("Mirroring stopped: {e:#}"));
+                }
+            }
             _ = tick.tick() => {
                 c.refresh_devices().await;
                 ticks += 1;
@@ -632,6 +767,7 @@ async fn controller(
         let _ = audio_out::apply(&[], c.cfg.local_sink.as_deref()).await;
     }
     c.cast.shutdown().await;
+    c.stop_mirror().await;
     c.stop_receiver();
     if let Some(t) = c.tray.take() {
         t.shutdown().await;
@@ -734,6 +870,12 @@ fn main() -> Result<()> {
                         }, recheck);
                     }
                     UiRequest::ShowAbout => help_window::about(&app),
+                    UiRequest::AskPin { node, label } => {
+                        let tx = cmd_tx.clone();
+                        help_window::pin(&app, &label, move |pin| {
+                            let _ = tx.send(Command::SubmitPin { node: node.clone(), pin });
+                        });
+                    }
                     UiRequest::AskPassword { node, label, wrong } => {
                         let tx = cmd_tx.clone();
                         help_window::password(&app, &label, wrong, move |password| {

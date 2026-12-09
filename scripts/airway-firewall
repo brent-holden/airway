@@ -32,8 +32,9 @@ SVC_RECEIVER='<?xml version="1.0" encoding="utf-8"?>
 SVC_SPEAKERS='<?xml version="1.0" encoding="utf-8"?>
 <service>
   <short>Airway speakers</short>
-  <description>Connections from speakers Airway streams to: the Chromecast audio stream (8090/tcp) and AirPlay timing/control replies to PipeWire'"'"'s RAOP sender (6001-6020/udp).</description>
-  <port protocol="tcp" port="8090"/>
+  <description>Connections from devices Airway streams to: Chromecast audio (8090/tcp), Apple TV screen mirroring (8091/tcp, 7014/udp), and AirPlay timing replies to PipeWire'"'"'s RAOP sender (6001-6020/udp).</description>
+  <port protocol="tcp" port="8090-8091"/>
+  <port protocol="udp" port="7014"/>
   <port protocol="udp" port="6001-6020"/>
 </service>'
 

@@ -18,6 +18,9 @@ pub enum Command {
     ToggleGrouping,
     RenameReceiver,
     SetAirPlayPassword { node: String, password: String },
+    MirrorTo(String),
+    StopMirror,
+    SubmitPin { node: String, pin: String },
     SetReceiverName(String),
     FixFirewall,
     ShowHelp,
@@ -50,6 +53,8 @@ pub struct View {
     pub fixing_firewall: bool,
     /// Chromecast target keys whose device has confirmed playback.
     pub cast_playing: std::collections::HashSet<String>,
+    /// Apple TV node being mirrored to, and whether it's playing yet.
+    pub mirroring: Option<(String, bool)>,
 }
 
 pub struct Tray {
@@ -160,7 +165,7 @@ impl ksni::Tray for Tray {
     }
 
     fn icon_name(&self) -> String {
-        if self.view.client.is_some() {
+        if self.view.client.is_some() || self.view.mirroring.is_some() {
             crate::icons::MIRRORING
         } else if !self.view.targets.is_empty() {
             crate::icons::AUDIO
@@ -239,6 +244,33 @@ impl ksni::Tray for Tray {
         }
         if let Some(err) = &v.audio_error {
             m.push(label(format!("    ⚠ {err}")));
+        }
+        // Screen mirroring to Apple TVs.
+        let tvs: Vec<_> = v.devices.iter().filter(|d| crate::airplay_video::is_video_device(d)).collect();
+        if !tvs.is_empty() {
+            m.push(MenuItem::Separator);
+            m.push(StandardItem { label: "Mirror screen to".into(), icon_name: "video-display-symbolic".into(), enabled: false, ..Default::default() }.into());
+            for d in tvs {
+                let light = match &v.mirroring {
+                    Some((n, true)) if *n == d.node => Light::On,
+                    Some((n, false)) if *n == d.node => Light::Connecting,
+                    // (Audio "refused" doesn't apply: video uses pairing.)
+                    _ => Light::Off,
+                };
+                let cmd = if matches!(light, Light::On | Light::Connecting) {
+                    Command::StopMirror
+                } else {
+                    Command::MirrorTo(d.node.clone())
+                };
+                m.push(
+                    StandardItem {
+                        label: format!("{}  {}", light.glyph(), d.label),
+                        activate: Box::new(move |t: &mut Tray| t.send(cmd.clone())),
+                        ..Default::default()
+                    }
+                    .into(),
+                );
+            }
         }
         m.push(MenuItem::Separator);
 

@@ -222,3 +222,58 @@ pub fn password(app: &gtk::Application, label: &str, wrong: bool, on_ok: impl Fn
     window.present();
     entry.grab_focus();
 }
+
+/// PIN prompt for pairing with an Apple TV.
+pub fn pin(app: &gtk::Application, label: &str, on_ok: impl Fn(String) + 'static) {
+    let window = gtk::Window::builder()
+        .application(app)
+        .title(format!("Pair with {label}"))
+        .default_width(380)
+        .resizable(false)
+        .build();
+    let vbox = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(12)
+        .margin_top(18)
+        .margin_bottom(18)
+        .margin_start(18)
+        .margin_end(18)
+        .build();
+    let hint = gtk::Label::builder()
+        .label(format!("{label} is showing a 4-digit code. Enter it to pair; you only need to do this once."))
+        .wrap(true)
+        .xalign(0.0)
+        .build();
+    let entry = gtk::Entry::builder().max_length(8).input_purpose(gtk::InputPurpose::Digits).activates_default(true).build();
+    entry.add_css_class("title-1");
+    let buttons = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).halign(gtk::Align::End).build();
+    let cancel = gtk::Button::with_label("Cancel");
+    let ok = gtk::Button::with_label("Pair");
+    ok.add_css_class("suggested-action");
+    buttons.append(&cancel);
+    buttons.append(&ok);
+    vbox.append(&hint);
+    vbox.append(&entry);
+    vbox.append(&buttons);
+    window.set_child(Some(&vbox));
+    window.set_default_widget(Some(&ok));
+    let w = window.downgrade();
+    cancel.connect_clicked(move |_| {
+        if let Some(w) = w.upgrade() {
+            w.close();
+        }
+    });
+    let w = window.downgrade();
+    let e = entry.clone();
+    ok.connect_clicked(move |_| {
+        let pin: String = e.text().chars().filter(|c| c.is_ascii_digit()).collect();
+        if !pin.is_empty() {
+            on_ok(pin);
+        }
+        if let Some(w) = w.upgrade() {
+            w.close();
+        }
+    });
+    window.present();
+    entry.grab_focus();
+}

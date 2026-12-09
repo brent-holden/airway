@@ -1,3 +1,4 @@
+pub mod airplay_video;
 pub mod audio_out;
 pub mod avahi;
 pub mod cast;
