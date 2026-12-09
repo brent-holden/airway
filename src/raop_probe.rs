@@ -244,16 +244,15 @@ pub fn advice(name: &str, model: &str, access: &Access) -> Option<String> {
     Some(match access {
         Access::Ok | Access::OkWithPassword => return None,
         Access::Forbidden if k == "Apple TV" => format!(
-            "{name} is set to only accept AirPlay from Apple devices in your Home, but Airway can still play to it \
-             by pairing: click {name} in Airway's menu, and type the 4-digit code the TV shows. You only do this once."
+            "{name} refuses older-style AirPlay from non-Apple devices (it answered \"403 Forbidden\"); tvOS 27 \
+             does this whatever its access setting says. Airway can still reach it the newer way, by pairing: click \
+             {name} in Airway's menu and type the 4-digit code the TV shows. You only do this once."
         ),
         Access::Forbidden => format!(
-            "{name} ({k}) is set to only accept AirPlay from Apple devices in your Home, so it turned this computer \
-             away (it answered \"403 Forbidden\"). This isn't a problem with your computer, network or firewall; \
-             it's a setting on the {k} itself, and Apple's default.\n\n\
-             A password can't get past this setting: it only admits devices signed into your Apple Home, which a \
-             Linux computer can't join. To allow Airway, with or without a password:\n\n{steps}\n\n\
-             Then pick {name} in Airway again."
+            "{name} ({k}) refused AirPlay from this computer (\"403 Forbidden\"). Apple devices running version 27 \
+             (tvOS, HomePod and macOS 27, from September 2026) refuse older-style AirPlay from non-Apple senders, \
+             whatever their access setting says, and that's the kind PipeWire's AirPlay output speaks. On older \
+             versions this means its access setting excludes this computer:\n\n{steps}"
         ),
         Access::NeedsPassword => format!(
             "{name} ({k}) is protected with an AirPlay password. Click it in Airway's menu and enter the password; \

@@ -1,7 +1,7 @@
 %global app_id io.github.airway.Airway
 
 Name:           airway
-Version:        0.3.2
+Version:        0.3.3
 Release:        1%{?dist}
 Summary:        AirPlay/Chromecast audio sender and AirPlay mirroring receiver
 
@@ -115,6 +115,10 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{app_id}.meta
 %{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %changelog
+* Wed Dec 09 2026 Brent Holden - 0.3.3-1
+- Fix screen mirroring to Apple TVs on tvOS 26/27 (play-queue flow)
+- Newer AirPlay User-Agent; correct advice for OS 27 devices refusing AirPlay
+
 * Wed Dec 09 2026 Brent Holden - 0.3.2-1
 - Remove the "Edit config file…" menu item (all settings are in the menu)
 

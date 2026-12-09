@@ -31,6 +31,9 @@
   </keywords>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.3.3" date="2026-12-09">
+      <description><p>Screen mirroring to Apple TVs works on tvOS 26/27.</p></description>
+    </release>
     <release version="0.3.2" date="2026-12-09">
       <description><p>Remove the "Edit config file…" menu item; all settings are in the menu.</p></description>
     </release>

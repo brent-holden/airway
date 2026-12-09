@@ -16,7 +16,7 @@ Written in Rust. The receiver is a from-scratch implementation of the AirPlay mi
 
 ```sh
 sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
-sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.3.2/airway-0.3.2-1.fc45.x86_64.rpm
+sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.3.3/airway-0.3.3-1.fc45.x86_64.rpm
 ```
 
 Airway checks your firewall on startup. If something is blocked, the tray menu says so and offers **Fix firewall…**. Each release also has the source RPM, which you can rebuild for other Fedora versions with `rpmbuild --rebuild` or `mock --rebuild`.
@@ -25,7 +25,7 @@ Airway checks your firewall on startup. If something is blocked, the tray menu s
 
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak install --user https://github.com/brent-holden/airway/releases/download/v0.3.2/airway-0.3.2.flatpak
+flatpak install --user https://github.com/brent-holden/airway/releases/download/v0.3.3/airway-0.3.3.flatpak
 flatpak run io.github.airway.Airway
 ```
 
@@ -35,7 +35,7 @@ In the sandbox Airway uses Avahi and firewalld over D-Bus. It can't change the h
 
 ```sh
 packaging/build-rpm.sh          # builds dist/airway-*.src.rpm and the binary RPM in a clean mock chroot
-sudo dnf install dist/airway-0.3.2-*.x86_64.rpm
+sudo dnf install dist/airway-0.3.3-*.x86_64.rpm
 airway-firewall enable          # open the ports for your local network (uses sudo)
 ```
 
@@ -67,12 +67,12 @@ sudo dnf install libavcodec-freeworld gstreamer1-plugin-libav              # sof
 
 The RPM requires `libavcodec-freeworld` (or RPM Fusion's `ffmpeg-libs`) and `gstreamer1-plugin-libav`, which gives `avdec_h264`. GPU decoding is optional but lighter. AMD GPUs need `mesa-va-drivers-freeworld` instead of the Intel driver. Airway prefers decoders in this order: `vah264dec`, `vaapih264dec`, `nvh264dec`, `avdec_h264`, then `openh264dec`. The log shows which one it picked (`video decoder: …`).
 
-## Screen mirroring and audio to Apple TVs (experimental)
+## Screen mirroring and audio to Apple TVs
 
-Apple TVs set to *people sharing this Home* refuse ordinary AirPlay audio from a Linux computer, but accept a **paired** sender. Click a 🔒 Apple TV in **Send audio to** or **Mirror screen to**. The TV shows a 4-digit code, you type it in once, and Airway remembers the pairing (in `~/.config/airway/appletv-pairings.json`, readable only by you).
+Apple TVs on tvOS 27 refuse older-style AirPlay from a Linux computer, but accept a **paired** AirPlay 2 sender. Click a 🔒 Apple TV in **Send audio to** or **Mirror screen to**. The TV shows a 4-digit code, you type it in once, and Airway remembers the pairing (in `~/.config/airway/appletv-pairings.json`, readable only by you).
 
 - **Audio** uses AirPlay 2: Airway creates a PipeWire output for the Apple TV and streams it as encrypted RTP. It works in multi-room like any other speaker.
-- **Mirror screen to** opens GNOME's screen-sharing picker. Your screen (or one window) and your desktop sound go to the TV, with about 2–4 s of delay, as a live HLS stream that the Apple TV plays. Click the TV again to stop.
+- **Mirror screen to** opens GNOME's screen-sharing picker. Your screen (or one window) and your desktop sound go to the TV, with about 2–4 s of delay, as a live HLS stream that the Apple TV plays. Click the TV again to stop. Tested on tvOS 27.2. Modern tvOS needs the AirPlay 2 "play queue" flow (a remote-control stream plus `/command` with `insertPlayQueueItem`), following [pyatv PR #2846](https://github.com/postlund/pyatv/pull/2846).
 
 Pairing is HomeKit-style (SRP-6a, Ed25519, X25519, ChaCha20-Poly1305), compatible with [pyatv](https://github.com/postlund/pyatv). Firewall: Apple TVs fetch the stream on TCP 8091 and send timing on UDP 7014 (`airway-firewall enable` allows both).
 
@@ -86,15 +86,13 @@ Under the hood this is Apple's "AirPlay code" pairing (SRP-6a with the 2048-bit 
 
 Speakers with an AirPlay password (AirPort Express, an Apple TV with *Require Password*, shairport-sync with a password) show ⚠️ until you click them. Airway then asks for the password, checks it against the speaker, and saves it in `~/.config/airway/airplay-passwords.json` (readable only by you). From then on Airway plays to that speaker through its own password-enabled PipeWire sink, a `pw-cli` process that loads PipeWire's AirPlay module with `raop.password`. On-screen PIN verification (tvOS *device verification*) isn't supported by PipeWire's sender.
 
-## AirPlay speakers say "not allowed"
+## Apple devices refusing AirPlay (403)
 
-Apple TVs, HomePods and Macs only accept AirPlay from senders their access setting allows, and the defaults exclude a Linux machine. They answer `403 Forbidden`. Airway checks each speaker (a handshake only, nothing plays), marks refusing ones "(not allowed)" in the menu, and **Show details…** says what to change:
+Apple devices on **version 27** (tvOS, HomePod and macOS 27, released September 2026) refuse older-style AirPlay (RAOP) from non-Apple senders with `403 Forbidden`, whatever their *Allow Access* setting says. PipeWire's AirPlay output speaks exactly that, so these devices show ⚠️ or 🔒 in the menu:
 
-- **Apple TV:** Settings → AirPlay and HomeKit → Allow Access → *Everyone* or *Anyone on the Same Network*.
-- **HomePod:** Home app → Home Settings → Speakers & TV → Allow Speaker & TV Access → *Everyone* or *Anyone on the Same Network*.
-- **Mac:** System Settings → General → AirDrop & Handoff → AirPlay Receiver → *Allow AirPlay for: Anyone on the same network*.
-
-A password can't get past *people sharing this Home*: only devices signed into your Apple Home are admitted. Choose *Anyone on the Same Network*. If you want a password, also turn on *Require Password*, and Airway will ask for it (see above). On-screen PIN verification isn't supported.
+- **Apple TVs:** click them to **pair** (a 4-digit code on the TV, once). Airway then uses AirPlay 2, which tvOS 27 still accepts. Screen mirroring works this way, and paired audio is being tested.
+- **HomePods and Macs on 27** need AirPlay 2 support for audio, which isn't in Airway yet.
+- **On older versions**, 403 means the device's access setting excludes this computer. Choose *Anyone on the Same Network* (Apple TV: Settings → AirPlay and HomeKit → Allow Access; HomePod: Home app → Home Settings → Speakers & TV; Mac: System Settings → General → AirDrop & Handoff → AirPlay Receiver).
 
 ## Self-diagnosis
 

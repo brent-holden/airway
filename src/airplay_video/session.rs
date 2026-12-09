@@ -13,7 +13,8 @@ use tokio::net::{TcpStream, UdpSocket};
 use tokio::task::JoinHandle;
 
 const HKP_HEADERS: &str = "User-Agent: AirPlay/320.20\r\nConnection: keep-alive\r\nX-Apple-HKP: 3\r\n";
-const UA: &str = "AirPlay/550.10";
+// OS 27 receivers check the sender's User-Agent (OwnTone, pyatv #2846).
+const UA: &str = "AirPlay/870.14.1";
 
 pub struct Response {
     pub status: u16,
@@ -124,11 +125,11 @@ impl Conn {
     ) -> Result<Response> {
         self.cseq += 1;
         let mut h = format!("{method} {uri} {protocol}\r\nCSeq: {}\r\n", self.cseq);
-        if protocol.starts_with("RTSP") {
-            h.push_str(&format!(
-                "DACP-ID: {0}\r\nActive-Remote: 1986535575\r\nClient-Instance: {0}\r\nUser-Agent: {UA}\r\n",
-                self.dacp_id
-            ));
+        if protocol.starts_with("RTSP") || extra_headers.contains("X-Apple-StreamID") {
+            h.push_str(&format!("DACP-ID: {0}\r\nActive-Remote: 1986535575\r\nClient-Instance: {0}\r\n", self.dacp_id));
+        }
+        if !extra_headers.contains("User-Agent:") {
+            h.push_str(&format!("User-Agent: {UA}\r\n"));
         }
         h.push_str(extra_headers);
         if let Some(ct) = content_type {
@@ -222,7 +223,26 @@ async fn timing_server(sock: UdpSocket) {
 }
 
 /// The Apple TV opens requests on the event channel; acknowledge them.
-async fn event_channel(mut sock: TcpStream, mut framer: Framer) {
+/// Extracts a `playbackState` from an event body (plist, possibly with a
+/// nested plist in params.data).
+fn playback_state(body: &[u8]) -> Option<String> {
+    let mut d = Value::from_reader(std::io::Cursor::new(body)).ok()?.into_dictionary()?;
+    if let Some(inner) = d.get("params").and_then(Value::as_dictionary).and_then(|p| p.get("data")).and_then(Value::as_data) {
+        d = Value::from_reader(std::io::Cursor::new(inner)).ok()?.into_dictionary()?;
+    }
+    if d.get("type").and_then(Value::as_string) != Some("playbackState") {
+        return None;
+    }
+    let st = d
+        .get("params")
+        .and_then(Value::as_dictionary)
+        .and_then(|p| p.get("playbackState"))
+        .and_then(Value::as_string)
+        .or_else(|| d.get("name").and_then(Value::as_string))?;
+    Some(st.to_lowercase())
+}
+
+async fn event_channel(mut sock: TcpStream, mut framer: Framer, state: tokio::sync::watch::Sender<Option<String>>) {
     let mut buf = [0u8; 4096];
     let mut plain = vec![];
     loop {
@@ -243,8 +263,13 @@ async fn event_channel(mut sock: TcpStream, mut framer: Framer) {
                 break;
             }
             let cseq = head.lines().find_map(|l| l.strip_prefix("CSeq:").map(|v| v.trim().to_string())).unwrap_or_default();
+            let body = plain[end + 4..end + 4 + len].to_vec();
             plain.drain(..end + 4 + len);
             log::debug!("apple tv event: {}", head.lines().next().unwrap_or(""));
+            if let Some(st) = playback_state(&body) {
+                log::info!("apple tv playback state: {st}");
+                let _ = state.send(Some(st));
+            }
             let resp = format!("RTSP/1.0 200 OK\r\nCSeq: {cseq}\r\nContent-Length: 0\r\nAudio-Latency: 0\r\n\r\n");
             if sock.write_all(&framer.encrypt(resp.as_bytes())).await.is_err() {
                 return;
@@ -261,6 +286,10 @@ pub struct Base {
     pub uri: String,
     pub tasks: Vec<JoinHandle<()>>,
     pub addr: SocketAddr,
+    pub session_id: String,
+    pub sender_id: String,
+    /// Playback state reported on the event channel.
+    pub state: tokio::sync::watch::Receiver<Option<String>>,
 }
 
 impl Base {
@@ -280,14 +309,20 @@ impl Base {
         let mut tasks = vec![tokio::spawn(timing_server(timing))];
 
         let s = |v: &str| Value::String(v.into());
+        let session_id = uuid();
+        let mut idb = [0u8; 6];
+        openssl::rand::rand_bytes(&mut idb)?;
+        idb[0] = (idb[0] & 0xfc) | 0x02;
+        let sender_id = idb.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":");
         let mut setup = Dictionary::new();
-        setup.insert("deviceID".into(), s("AA:BB:CC:DD:EE:FF"));
-        setup.insert("sessionUUID".into(), s(&uuid()));
+        setup.insert("deviceID".into(), s(&sender_id));
+        setup.insert("sessionUUID".into(), s(&session_id));
+        setup.insert("sessionCorrelationUUID".into(), s(&uuid()));
         setup.insert("timingPort".into(), Value::Integer((timing_port as u64).into()));
         setup.insert("timingProtocol".into(), s("NTP"));
         setup.insert("isMultiSelectAirPlay".into(), Value::Boolean(true));
         setup.insert("groupContainsGroupLeader".into(), Value::Boolean(false));
-        setup.insert("macAddress".into(), s("AA:BB:CC:DD:EE:FF"));
+        setup.insert("macAddress".into(), s(&sender_id));
         setup.insert("model".into(), s("iPhone14,3"));
         setup.insert("name".into(), s(name));
         setup.insert("osBuildVersion".into(), s("20F66"));
@@ -302,6 +337,7 @@ impl Base {
             bail!("the Apple TV rejected SETUP ({})", r.status);
         }
         let event_port = r.plist().and_then(|d| d.get("eventPort").and_then(Value::as_unsigned_integer)).unwrap_or(0) as u16;
+        let (state_tx, state) = tokio::sync::watch::channel(None);
         if event_port != 0 {
             // Keys are reversed: the receiver initiates on this channel.
             let (w, rd) = pv.keys("Events-Salt", "Events-Read-Encryption-Key", "Events-Write-Encryption-Key").unwrap();
@@ -316,9 +352,9 @@ impl Base {
                 }
             }
             let ev = ev.context("couldn't open the Apple TV's event channel")?;
-            tasks.push(tokio::spawn(event_channel(ev, Framer::new(w, rd))));
+            tasks.push(tokio::spawn(event_channel(ev, Framer::new(w, rd), state_tx)));
         }
-        Ok(Self { conn: c, pv, uri, tasks, addr })
+        Ok(Self { conn: c, pv, uri, tasks, addr, session_id, sender_id, state })
     }
 
     pub async fn record(&mut self) -> Result<()> {
@@ -356,94 +392,113 @@ impl Drop for Base {
 /// A playing URL session; dropping it stops playback.
 pub struct PlaySession {
     base: Option<Base>,
+    played: bool,
 }
 
 impl PlaySession {
     /// Connects, verifies, sets up and starts playing `url` on the Apple TV.
+    /// Uses the play-queue flow modern tvOS (26/27) requires: a
+    /// remote-control stream and `/command` requests (pyatv PR #2846).
     pub async fn start(addr: SocketAddr, iface: Option<&str>, cred: &Credentials, url: &str, name: &str) -> Result<Self> {
         let mut b = Base::open(addr, iface, cred, name).await?;
         b.feedback().await?;
+        let r = b.conn.request("GET", "/info", "RTSP/1.0", "", None, &[]).await?;
+        log::debug!("GET /info -> {}", r.status);
         b.record().await?;
-        let c = &mut b.conn;
+
+        // Remote-control stream for play-queue commands.
         let s = |v: &str| Value::String(v.into());
-        let mut play = Dictionary::new();
-        play.insert("Content-Location".into(), s(url));
-        play.insert("Start-Position-Seconds".into(), Value::Real(0.0));
-        play.insert("uuid".into(), s(&uuid()));
-        play.insert("streamType".into(), Value::Integer(1u64.into()));
-        play.insert("mediaType".into(), s("file"));
-        play.insert("mightSupportStorePastisKeyRequests".into(), Value::Boolean(true));
-        play.insert("playbackRestrictions".into(), Value::Integer(0u64.into()));
-        play.insert("volume".into(), Value::Real(1.0));
-        play.insert("rate".into(), Value::Real(1.0));
-        // The full set pyatv sends (some tvOS versions are picky).
-        let i = |v: i64| Value::Integer(v.into());
-        play.insert("secureConnectionMs".into(), i(22));
-        play.insert("infoMs".into(), i(122));
-        play.insert("connectMs".into(), i(18));
-        play.insert("authMs".into(), i(0));
-        play.insert("bonjourMs".into(), i(0));
-        play.insert("postAuthMs".into(), i(0));
-        play.insert("referenceRestrictions".into(), i(3));
-        play.insert("osBuildVersion".into(), s("20G1116"));
-        play.insert("clientBundleID".into(), s("io.github.airway.Airway"));
-        play.insert("clientProcName".into(), s("Airway"));
-        play.insert("model".into(), s("iPhone14,3"));
-        play.insert("SenderMACAddress".into(), s("AA:BB:CC:DD:EE:FF"));
-        let play_headers = "User-Agent: AirPlay/550.10\r\nX-Apple-ProtocolVersion: 1\r\nX-Apple-Stream-ID: 1\r\n";
-        let mut last = 0;
-        for attempt in 0..3 {
-            let r = c.plist_request("POST", "/play", "HTTP/1.1", play_headers, &play).await?;
-            log::debug!("POST /play -> {}", r.status);
-            last = r.status;
-            if r.status == 200 {
-                break;
+        let mut st = Dictionary::new();
+        st.insert("clientUUID".into(), s(&uuid()));
+        st.insert("clientTypeUUID".into(), s("A6B27562-B43A-4F2D-B75F-82391E250194"));
+        st.insert("channelID".into(), s(&format!("{}-RCS-1", b.sender_id)));
+        st.insert("controlType".into(), Value::Integer(1u64.into()));
+        st.insert("type".into(), Value::Integer(130u64.into()));
+        let mut body = Dictionary::new();
+        body.insert("streams".into(), Value::Array(vec![Value::Dictionary(st)]));
+        let uri = b.uri.clone();
+        let r = b.conn.plist_request("SETUP", &uri, "RTSP/1.0", "", &body).await?;
+        log::debug!("SETUP remote-control stream -> {} {:?}", r.status, r.plist());
+        let stream_id = r
+            .plist()
+            .and_then(|d| d.get("streams").and_then(Value::as_array).and_then(|a| a.first()).cloned())
+            .and_then(|v| v.as_dictionary().and_then(|d| d.get("streamID")).and_then(Value::as_unsigned_integer))
+            .context("the Apple TV didn't open a remote-control stream")?;
+
+        let item_id = uuid();
+        let mut item = Dictionary::new();
+        item.insert("uuid".into(), s(&item_id));
+        item.insert("mediaType".into(), s("file"));
+        item.insert("Content-Location".into(), s(url));
+        item.insert("Start-Position-Seconds".into(), Value::Real(0.0));
+        let mut commands = vec![];
+        let mut c1 = Dictionary::new();
+        c1.insert("type".into(), s("insertPlayQueueItem"));
+        c1.insert("item".into(), Value::Dictionary(item));
+        commands.push(c1);
+        let mut c2 = Dictionary::new();
+        c2.insert("type".into(), s("setProperty"));
+        c2.insert("value".into(), Value::Boolean(true));
+        c2.insert("property".into(), s("isInterestedInDateRange"));
+        let mut it = Dictionary::new();
+        it.insert("uuid".into(), s(&item_id));
+        c2.insert("item".into(), Value::Dictionary(it));
+        commands.push(c2);
+        let mut c3 = Dictionary::new();
+        c3.insert("type".into(), s("setProperty"));
+        c3.insert("value".into(), Value::Integer(1u64.into()));
+        c3.insert("property".into(), s("actionAtItemEnd"));
+        commands.push(c3);
+        let mut c4 = Dictionary::new();
+        c4.insert("type".into(), s("setRate"));
+        c4.insert("rate".into(), Value::Real(1.0));
+        commands.push(c4);
+
+        let headers = format!(
+            "User-Agent: {UA}\r\nX-Apple-ProtocolVersion: 1\r\nX-Apple-Session-ID: {}\r\nX-Apple-StreamID: {stream_id}\r\n",
+            b.session_id
+        );
+        for cmd in commands {
+            let ty = cmd.get("type").and_then(Value::as_string).unwrap_or("").to_string();
+            let mut inner = vec![];
+            Value::Dictionary(cmd).to_writer_binary(&mut inner)?;
+            let mut params = Dictionary::new();
+            params.insert("data".into(), Value::Data(inner));
+            let mut body = Dictionary::new();
+            body.insert("params".into(), Value::Dictionary(params));
+            let r = b.conn.plist_request("POST", "/command", "HTTP/1.1", &headers, &body).await?;
+            log::debug!("command {ty} -> {} {:?}", r.status, r.plist());
+            if !(200..300).contains(&r.status) {
+                bail!("the Apple TV rejected {ty} ({})", r.status);
             }
-            log::debug!("POST /play returned {} (attempt {})", r.status, attempt + 1);
-            tokio::time::sleep(Duration::from_secs(1)).await;
         }
-        if last != 200 {
-            bail!("the Apple TV wouldn't start playback ({last})");
-        }
-        // As pyatv: properties, then rate=1 (otherwise it starts paused).
-        let mut d = Dictionary::new();
-        d.insert("value".into(), Value::Boolean(true));
-        let r = c.plist_request("PUT", "/setProperty?isInterestedInDateRange", "RTSP/1.0", "", &d).await;
-        log::debug!("setProperty isInterestedInDateRange -> {:?}", r.map(|r| r.status));
-        let mut d = Dictionary::new();
-        d.insert("value".into(), Value::Integer(0i64.into()));
-        let r = c.plist_request("PUT", "/setProperty?actionAtItemEnd", "RTSP/1.0", "", &d).await;
-        log::debug!("setProperty actionAtItemEnd -> {:?}", r.map(|r| r.status));
-        let r = c.request("POST", "/rate?value=1.000000", "RTSP/1.0", "", None, &[]).await;
-        log::debug!("rate -> {:?}", r.map(|r| r.status));
-        Ok(Self { base: Some(b) })
+        Ok(Self { base: Some(b), played: false })
     }
 
-    /// Heartbeat + status; call every ~2 s. Errors if the Apple TV
-    /// reports a playback error.
+    /// Heartbeat; call every ~2 s. Errors once playback has ended
+    /// (state from the event channel).
     pub async fn tick(&mut self) -> Result<()> {
         let b = self.base.as_mut().context("session closed")?;
         b.feedback().await?;
-        let r = b.conn.request("GET", "/playback-info", "HTTP/1.1", "", None, &[]).await?;
-        if let Some(d) = r.plist() {
-            let brief: Vec<String> = ["duration", "position", "rate", "readyToPlay", "playbackBufferEmpty", "playbackLikelyToKeepUp", "error"]
-                .iter()
-                .filter_map(|k| d.get(*k).map(|v| format!("{k}={v:?}")))
-                .collect();
-            log::debug!("apple tv playback-info ({}): {}", r.status, brief.join(" "));
-        } else {
-            log::debug!("apple tv playback-info ({}): no body", r.status);
+        let st = b.state.borrow().clone();
+        match st.as_deref() {
+            Some("playing") | Some("loading") | Some("paused") | None => {}
+            Some(other) if self.played => bail!("the Apple TV stopped playing ({other})"),
+            Some(_) => {}
         }
-        if let Some(err) = r.plist().and_then(|d| d.get("error").cloned()) {
-            let code = err.as_dictionary().and_then(|e| e.get("code")).and_then(Value::as_signed_integer).unwrap_or(0);
-            bail!("the Apple TV couldn't play the stream (error {code})");
+        if st.as_deref() == Some("playing") {
+            self.played = true;
         }
         Ok(())
     }
 
+    /// Latest playback state reported by the TV.
+    pub fn state(&self) -> Option<String> {
+        self.base.as_ref().and_then(|b| b.state.borrow().clone())
+    }
+
     pub async fn stop(mut self) {
-        if let Some(mut b) = self.base.take() {
-            let _ = b.conn.request("POST", "/stop", "HTTP/1.1", "", None, &[]).await;
+        if let Some(b) = self.base.take() {
             b.teardown().await;
         }
     }
