@@ -290,6 +290,8 @@ impl Controller {
     async fn cast_event(&mut self, e: CastEvent) {
         match e {
             CastEvent::Playing { id } => {
+                // A Chromecast fetched our stream: the firewall lets devices in.
+                self.firewall_works().await;
                 let covered = self.cast_cover.get(&id).cloned().unwrap_or_else(|| vec![id.clone()]);
                 self.view.cast_playing.extend(covered.iter().map(|c| tray::cast_key(c)));
             }
@@ -401,11 +403,19 @@ impl Controller {
                 // Sandboxed (or no pkexec): explain and offer the command.
                 return Box::pin(self.command(Command::ShowHelp)).await;
             }
+            // From the Flatpak sandbox the firewall can't be changed: show the
+            // details window with the command to paste instead.
+            Command::FixFirewall if !diagnose::can_autofix() => return Box::pin(self.command(Command::ShowHelp)).await,
             Command::FixFirewall => {
                 self.view.fixing_firewall = true;
                 self.push_view().await;
                 match diagnose::fix_firewall().await {
-                    Ok(out) => log::info!("firewall updated:\n{}", out.trim()),
+                    Ok(out) => {
+                        log::info!("firewall updated:\n{}", out.trim());
+                        // The rules are in (ufw's can't be read back to confirm).
+                        self.cfg.firewall_verified = self.network_key().await;
+                        self.cfg.save();
+                    }
                     Err(e) => {
                         log::warn!("firewall fix: {e:#}");
                         self.view.audio_error = Some(format!("Firewall not changed: {e:#}"));
@@ -416,7 +426,7 @@ impl Controller {
             }
             Command::ShowHelp => {
                 let text = self.help_text();
-                let fw = self.view.issues.iter().any(|i| i.fix == diagnose::Fix::Firewall);
+                let fw = self.view.issues.iter().any(|i| i.fix.is_firewall());
                 let can_fix = fw && diagnose::can_autofix();
                 let copy = fw.then(diagnose::fix_command);
                 let title = "Airway — setup needed".to_string();
@@ -728,6 +738,7 @@ impl Controller {
     /// the reason if that hasn't happened within MIRROR_CONFIRM.
     async fn check_mirror(&mut self) {
         let firewall_blocked = self.view.issues.iter().any(|i| i.fix == diagnose::Fix::Firewall);
+        let firewall_maybe = self.view.issues.iter().any(|i| i.fix == diagnose::Fix::FirewallMaybe);
         let Some(m) = self.mirror.as_mut() else { return };
         if m.confirmed {
             return;
@@ -738,6 +749,7 @@ impl Controller {
             log::info!("mirroring to {} confirmed ({segments} segments fetched)", m.label);
             self.view.mirroring = Some((m.node.clone(), true));
             self.view.mirror_error = None;
+            self.firewall_works().await;
             return;
         }
         if m.started.elapsed() < MIRROR_CONFIRM {
@@ -746,7 +758,14 @@ impl Controller {
         let label = m.label.clone();
         let node = m.node.clone();
         let why = if !connected {
-            if firewall_blocked {
+            // It couldn't reach us after all: forget any earlier evidence that
+            // the firewall lets devices in.
+            if self.cfg.firewall_verified.take().is_some() {
+                self.cfg.save();
+            }
+            if firewall_maybe || matches!(diagnose::firewall_kind().await, diagnose::FirewallKind::Ufw { enabled: None | Some(true) }) {
+                format!("{label} couldn't reach this computer to fetch the stream: the firewall (ufw) is probably blocking it. Use ❗ Fix firewall…, then try again.")
+            } else if firewall_blocked {
                 format!("{label} couldn't reach this computer to fetch the stream: the firewall blocks it. Use 🛑 Fix firewall…, then try again.")
             } else {
                 format!("{label} couldn't reach this computer to fetch the stream (TCP port {}). Check the firewall, or a VPN routing your network.", capture::HLS_PORT)
@@ -760,6 +779,23 @@ impl Controller {
         self.stop_mirror().await;
         self.view.mirror_failed = Some(node);
         self.view.mirror_error = Some(why);
+    }
+
+    /// Identifies the current network (default-route interface and gateway),
+    /// for remembering that the firewall lets devices in on it.
+    async fn network_key(&self) -> Option<String> {
+        diagnose::lan().await.map(|(dev, gw)| format!("{dev}/{}", gw.map(|g| g.to_string()).unwrap_or_default()))
+    }
+
+    /// A device just streamed from this computer, so the firewall lets them
+    /// in on this network: drop the "may block" warning (ufw systems).
+    async fn firewall_works(&mut self) {
+        let key = self.network_key().await;
+        if key.is_some() && self.cfg.firewall_verified != key {
+            self.cfg.firewall_verified = key;
+            self.cfg.save();
+            self.refresh_issues().await;
+        }
     }
 
     /// Prompts for a paired Apple TV's AirPlay password, then retries.
@@ -866,8 +902,10 @@ impl Controller {
 
     /// Re-run firewall/routing diagnosis and fold in refused AirPlay speakers.
     async fn refresh_issues(&mut self) {
+        let verified = self.cfg.firewall_verified.is_some() && self.cfg.firewall_verified == self.network_key().await;
         let inp = diagnose::Inputs {
             receiver_on: self.receiver.is_some(),
+            verified,
             airplay: self.view.devices.iter().filter_map(|d| Some((d.label.clone(), d.ip?))).collect(),
             video: self
                 .view

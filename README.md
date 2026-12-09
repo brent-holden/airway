@@ -16,7 +16,7 @@ Airway is written in Rust. The AirPlay receiver is a from-scratch implementation
 
 ```sh
 sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm   # recommended
-sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.4.3/airway-0.4.3-1.fc45.x86_64.rpm
+sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.5.0/airway-0.5.0-1.fc45.x86_64.rpm
 ```
 
 **Enable [RPM Fusion](https://rpmfusion.org/Configuration) first (the first line) if you want screen mirroring.** Airway installs and plays audio without it, but Fedora's own video codecs aren't good enough for mirroring:
@@ -30,9 +30,17 @@ With RPM Fusion enabled, installing Airway pulls in the right codecs automatical
 
 No RPM Fusion needed: the GNOME runtime's codec extensions provide H.264, AAC and Intel GPU decoding.
 
+**On Ubuntu and Debian**, install Flatpak first (Fedora already has it):
+
+```sh
+sudo apt install flatpak
+```
+
+Then, on any distribution:
+
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak install --user https://github.com/brent-holden/airway/releases/download/v0.4.3/airway-0.4.3.flatpak
+flatpak install --user https://github.com/brent-holden/airway/releases/download/v0.5.0/airway-0.5.0.flatpak
 flatpak run io.github.brent_holden.Airway
 ```
 
@@ -44,7 +52,9 @@ cp -a ~/.var/app/io.github.airway.Airway/{config,data} ~/.var/app/io.github.bren
 flatpak uninstall --user io.github.airway.Airway
 ```
 
-The sandboxed app can't change your firewall. If something is blocked, **Show details…** in the tray menu gives you a command to paste into a terminal.
+The sandboxed app can't change your firewall itself. **❗ Fix firewall…** opens a window with a command to paste into a terminal, with a **Copy command** button. The same command works with firewalld (Fedora) and ufw (Ubuntu, Debian).
+
+On Ubuntu, Airway can't see ufw's rules from its sandbox, so it shows *⚠️ The firewall (ufw) may block Airway* until an Apple TV or Chromecast has actually streamed from your computer. ufw is off by default on Ubuntu; if you haven't turned it on, there's nothing to do.
 
 ### First run
 
@@ -136,7 +146,8 @@ Airway checks for the most common problems itself and lists them at the top of t
 | problem | what to do |
 |---|---|
 | An Apple device shows ⚠️ and its details say *403 Forbidden* | Devices on version 27 (tvOS, HomePod, macOS) refuse older-style AirPlay from non-Apple senders, whatever their *Allow Access* setting. Apple TVs work once paired (click them). HomePods and Macs on 27 need AirPlay 2 audio, which Airway doesn't support yet. On older versions, set *Allow Access* to *Anyone on the Same Network*. |
-| A speaker shows ⚠️ for the firewall | Click **Fix firewall…**, or run `airway-firewall enable`. |
+| 🛑 *Firewall blocks…* at the top of the menu | Click **❗ Fix firewall…**, or run `airway-firewall enable`. |
+| ⚠️ *The firewall (ufw) may block Airway* | Airway can't read ufw's rules. If you've turned ufw on, click **❗ Fix firewall…**. The warning clears once a TV or Chromecast has streamed from this computer. |
 | Mirrored video from an iPad is garbled or smeared | There's no High-profile H.264 decoder. Enable RPM Fusion and install `libavcodec-freeworld`; see [Video codecs](#video-codecs). |
 | The iPad lists Airway but won't connect | Usually the firewall. iOS prefers IPv6, so your LAN's IPv6 prefixes must be allowed as well as IPv4 (`airway-firewall enable` does both). |
 | The iPad doesn't list Airway at all | Check that the receiver is on (🟢), that `avahi-daemon` is running, and that the iPad is on the same network. |
@@ -178,7 +189,11 @@ A few advanced options exist only in `config.json`. Quit Airway before editing i
 | 6001–6020/udp | AirPlay speakers' replies to the audio sender |
 | 5353/udp | mDNS |
 
-`airway-firewall enable` (also run by **Fix firewall…** and `install.sh`) adds two firewalld services in the zone of your default-route interface:
+`airway-firewall enable` (also run by **Fix firewall…** and `install.sh`) uses firewalld when it's running, otherwise ufw.
+
+**ufw** (Ubuntu, Debian): it adds `ufw allow` rules with the comment `airway`. The receiver ports are allowed only from your LAN's IPv4 subnet and IPv6 prefixes, and the other ports from private address ranges. This works whether ufw is on or off. `disable` removes exactly those rules.
+
+**firewalld** (Fedora): it adds two firewalld services in the zone of your default-route interface:
 
 - **`airway`** (receiver ports), allowed **only from your current LAN's IPv4 subnet and IPv6 prefixes**.
 - **`airway-speakers`** (everything else), allowed from private address ranges, because speakers often sit on another VLAN. Airway only serves its streams to the devices it's playing to.

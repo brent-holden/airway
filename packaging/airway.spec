@@ -1,7 +1,7 @@
 %global app_id io.github.brent_holden.Airway
 
 Name:           airway
-Version:        0.4.3
+Version:        0.5.0
 Release:        1%{?dist}
 Summary:        AirPlay and Chromecast for your Linux desktop
 
@@ -136,12 +136,26 @@ fi
 %{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %changelog
+* Wed Dec 09 2026 Brent Holden - 0.5.0-1
+- Firewall: ufw support (Ubuntu, Debian) alongside firewalld, in
+  airway-firewall and in Airway's checks; the Flatpak detects which
+  firewall the host uses
+- Flatpak: "Fix firewall…" shows the command to paste instead of failing
+- ufw: "may block Airway" warning until a device has streamed from this
+  computer (its rules can't be read without root)
+
 * Wed Dec 09 2026 Brent Holden - 0.4.3-1
 - Window sharing to Apple TVs shows the whole window with fractional scaling
+- Mirroring: 🟡 until the TV fetches the stream and plays, 🔴 with the
+  reason on failure; messages shown under the TVs
 - Resume when the Apple TV stalls (paused picture, no sound)
+- Shared timing port for all Apple TV sessions (fixes audio 400s)
 - GNOME's sharing dialog asks what to share every time
-- Repair a start-at-login entry whose program no longer exists
+- Menu: 🔒 for Apple TVs that pair with their password, 🛑 for firewall
+  problems, ❗ Fix firewall
 - Removing the RPM removes Airway's firewall rules
+- Repair a start-at-login entry whose program no longer exists
+- New About text and summary
 
 * Wed Dec 09 2026 Brent Holden - 0.4.2-1
 - Apple TVs with Require Password show no PIN: pair with the AirPlay password

@@ -1,6 +1,8 @@
 //! Self-diagnosis: figures out whether the firewall or the routing table will
 //! stop a feature from working, and says what to change. Everything here is
 //! read-only and works without root (firewalld allows unprivileged queries).
+//! ufw's rules are root-only, so on ufw systems Airway can only say that ufw
+//! *may* block it, until a device has actually streamed from this computer.
 
 use anyhow::Result;
 use std::net::IpAddr;
@@ -10,9 +12,55 @@ const HELPER: &str = include_str!("../scripts/airway-firewall");
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Fix {
-    /// Run `airway-firewall enable` (as root).
+    /// The firewall blocks this; run `airway-firewall enable` (as root).
     Firewall,
+    /// The firewall (ufw) may block this; Airway can't read its rules.
+    /// Same fix, softer warning.
+    FirewallMaybe,
     None,
+}
+
+impl Fix {
+    /// Fixed by `airway-firewall enable`.
+    pub fn is_firewall(&self) -> bool {
+        matches!(self, Fix::Firewall | Fix::FirewallMaybe)
+    }
+}
+
+/// The host's firewall, as far as Airway can tell.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FirewallKind {
+    Firewalld,
+    /// `enabled` is None when it can't be read (from inside the Flatpak).
+    Ufw { enabled: Option<bool> },
+    Unknown,
+}
+
+/// ufw's on/off switch from /etc/ufw/ufw.conf (`ENABLED=yes`).
+fn ufw_conf_enabled(conf: &str) -> Option<bool> {
+    conf.lines().find_map(|l| l.trim().strip_prefix("ENABLED=")).map(|v| v.trim().trim_matches('"').eq_ignore_ascii_case("yes"))
+}
+
+/// Ubuntu, Debian and their derivatives (Mint, Pop!_OS…) use ufw.
+fn os_release_uses_ufw(os_release: &str) -> bool {
+    os_release.lines().filter_map(|l| l.strip_prefix("ID=").or_else(|| l.strip_prefix("ID_LIKE="))).any(|v| {
+        v.trim_matches('"').split_whitespace().any(|id| id == "ubuntu" || id == "debian")
+    })
+}
+
+/// ufw, when firewalld isn't there. Outside the Flatpak: installed, and on
+/// or off per its config. Inside: the sandbox can't see host files, but the
+/// host's os-release (/run/host/os-release) says whether it's a ufw distro.
+fn detect_ufw() -> FirewallKind {
+    if crate::net::in_flatpak() {
+        let os = std::fs::read_to_string("/run/host/os-release").unwrap_or_default();
+        return if os_release_uses_ufw(&os) { FirewallKind::Ufw { enabled: None } } else { FirewallKind::Unknown };
+    }
+    if ["/usr/sbin/ufw", "/sbin/ufw"].iter().any(|p| std::path::Path::new(p).exists()) {
+        let enabled = std::fs::read_to_string("/etc/ufw/ufw.conf").ok().and_then(|c| ufw_conf_enabled(&c));
+        return FirewallKind::Ufw { enabled };
+    }
+    FirewallKind::Unknown
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -253,6 +301,9 @@ async fn service_ports(
 
 pub struct Inputs {
     pub receiver_on: bool,
+    /// A TV or Chromecast has streamed from this computer on this network,
+    /// so the firewall evidently lets them in (used where it can't be read).
+    pub verified: bool,
     /// Apple TVs (screen mirroring fetches from us and sends timing).
     pub video: Vec<(String, IpAddr)>,
     pub airplay: Vec<(String, IpAddr)>,
@@ -279,7 +330,7 @@ fn list_ports(ports: &[(Proto, u16)]) -> String {
 
 pub async fn firewall_issues(inp: &Inputs) -> Vec<Issue> {
     let Some((dev, gw)) = lan().await else { return vec![] };
-    let Some(fw) = Firewall::load(&dev).await else { return vec![] };
+    let Some(fw) = Firewall::load(&dev).await else { return ufw_issues(inp) };
     let mut issues = vec![];
     let fix = fix_hint();
     let fix = fix.as_str();
@@ -418,6 +469,38 @@ pub fn fix_command() -> String {
     }
 }
 
+/// The firewall Airway is dealing with on this network.
+pub async fn firewall_kind() -> FirewallKind {
+    match lan().await {
+        Some((dev, _)) if Firewall::load(&dev).await.is_some() => FirewallKind::Firewalld,
+        _ => detect_ufw(),
+    }
+}
+
+/// ufw systems: one soft warning, since Airway can't read ufw's rules, until
+/// a device has streamed from this computer (proof the ports are open).
+fn ufw_issues(inp: &Inputs) -> Vec<Issue> {
+    let FirewallKind::Ufw { enabled } = detect_ufw() else { return vec![] };
+    let needed = inp.receiver_on || !inp.video.is_empty() || !inp.cast.is_empty();
+    if enabled == Some(false) || inp.verified || !needed {
+        return vec![];
+    }
+    let why = match enabled {
+        Some(_) => "ufw, the firewall, is turned on, and Airway can't read its rules without root.",
+        None => "Airway can't check ufw, the firewall on this system, from inside its Flatpak sandbox. ufw is off by default on Ubuntu; if you've turned it on, it blocks Airway.",
+    };
+    vec![Issue {
+        title: "The firewall (ufw) may block Airway".into(),
+        detail: format!(
+            "{why} If it blocks Airway's ports, Apple TVs and Chromecasts can't fetch the stream from this computer \
+             (mirroring and Chromecast audio fail), and iPads can't connect to the receiver.\n\n{}\n\n\
+             This warning goes away once an Apple TV or Chromecast has streamed from this computer.",
+            fix_hint()
+        ),
+        fix: Fix::FirewallMaybe,
+    }]
+}
+
 /// Can we fix the firewall from here with a password prompt?
 pub fn can_autofix() -> bool {
     !crate::net::in_flatpak() && firewall_helper().is_some() && std::path::Path::new("/usr/bin/pkexec").exists()
@@ -461,6 +544,18 @@ pub async fn fix_firewall() -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detects_ufw_distros_and_state() {
+        assert!(os_release_uses_ufw("NAME=\"Ubuntu\"\nID=ubuntu\nID_LIKE=debian\n"));
+        assert!(os_release_uses_ufw("ID=linuxmint\nID_LIKE=\"ubuntu debian\"\n"));
+        assert!(os_release_uses_ufw("ID=debian\n"));
+        assert!(!os_release_uses_ufw("NAME=\"Fedora Linux\"\nID=fedora\n"));
+        assert!(!os_release_uses_ufw("ID=arch\n"));
+        assert_eq!(ufw_conf_enabled("# comment\nENABLED=yes\nLOGLEVEL=low\n"), Some(true));
+        assert_eq!(ufw_conf_enabled("ENABLED=no\n"), Some(false));
+        assert_eq!(ufw_conf_enabled("LOGLEVEL=low\n"), None);
+    }
 
     const ZONE: &str = "FedoraWorkstation (default, active)
   target: default

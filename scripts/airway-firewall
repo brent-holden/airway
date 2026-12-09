@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Opens/closes Airway's ports in firewalld, for the local network only.
+# Opens/closes Airway's ports in firewalld or ufw, for the local network only.
 #
 #   airway-firewall enable    allow the AirPlay receiver from this LAN's IPv4
 #                             subnet + IPv6 prefixes, and replies from speakers
@@ -8,6 +8,7 @@
 #   airway-firewall disable   remove all Airway rules
 #   airway-firewall status    show current Airway rules
 #
+# Uses firewalld when it's running (Fedora), otherwise ufw (Ubuntu, Debian).
 # Re-run "enable" after moving to a different network. Airway's tray menu
 # runs this via pkexec when you click "Fix firewall".
 set -euo pipefail
@@ -16,18 +17,24 @@ export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
 SUDO=""
 [ "$(id -u)" -eq 0 ] || SUDO="sudo"
 FWC="$SUDO firewall-cmd"
+UFW="$SUDO ufw"
 PERM="--permanent"   # firewall-offline-cmd edits the saved config and takes no --permanent
 OFFLINE=0
-command -v firewall-cmd >/dev/null || { echo "firewalld is not installed" >&2; exit 1; }
-if ! $FWC --state >/dev/null 2>&1; then
-    # "disable" must work with firewalld stopped too (it runs when the RPM
-    # is removed): saved rules naming the deleted services would otherwise
-    # stop firewalld from loading the zone next time.
-    if [ "${1:-}" = disable ] && command -v firewall-offline-cmd >/dev/null; then
-        FWC="$SUDO firewall-offline-cmd"; PERM=""; OFFLINE=1
-    else
-        echo "firewalld is not running" >&2; exit 1
-    fi
+# Which firewall to manage: firewalld if it's running, else ufw if installed.
+# "disable" must also work with firewalld stopped (it runs when the RPM is
+# removed): saved rules naming the deleted services would otherwise stop
+# firewalld from loading the zone next time.
+BACKEND=""
+if command -v firewall-cmd >/dev/null && $FWC --state >/dev/null 2>&1; then
+    BACKEND=firewalld
+elif command -v ufw >/dev/null; then
+    BACKEND=ufw
+elif [ "${1:-}" = disable ] && command -v firewall-offline-cmd >/dev/null; then
+    BACKEND=firewalld; FWC="$SUDO firewall-offline-cmd"; PERM=""; OFFLINE=1
+elif command -v firewall-cmd >/dev/null; then
+    echo "firewalld is not running" >&2; exit 1
+else
+    echo "no supported firewall found (Airway knows firewalld and ufw)" >&2; exit 1
 fi
 
 # Service definitions (packaged copies live in /usr/lib/firewalld/services;
@@ -127,6 +134,61 @@ disable() {
     echo "Airway firewall rules removed."
 }
 
+# ---------------------------------------------------------------- ufw
+# Rules carry the comment "airway" so they can be found and removed. They're
+# listed with "ufw show added", which works whether ufw is on or off.
+UFW_TAG="airway"
+
+ufw_add() {  # $1 = source, $2 = ports, $3 = proto
+    $UFW allow from "$1" to any port "$2" proto "$3" comment "$UFW_TAG" >/dev/null
+}
+
+ufw_rules() { $UFW show added 2>/dev/null | grep -E "comment '$UFW_TAG'\$" || true; }
+
+ufw_remove() {
+    ufw_rules | while read -r line; do
+        # "ufw allow from X to any port P proto T comment 'airway'" -> delete
+        local spec=${line#ufw }
+        spec=${spec% comment \'$UFW_TAG\'}
+        # shellcheck disable=SC2086
+        $UFW delete $spec >/dev/null
+    done
+}
+
+ufw_enable() {
+    local dev net4 nets6 n
+    dev=$(lan_dev)
+    [ -n "$dev" ] || { echo "no default route; connect to your network first" >&2; exit 1; }
+    net4=$(lan4 "$dev")
+    nets6=$(lan6 "$dev" | tr '\n' ' ')
+    ufw_remove   # re-running replaces the rules (e.g. after moving networks)
+    echo "ufw (interface $dev): receiver from $net4 ${nets6}; speakers from private ranges"
+    for n in $net4 $nets6; do
+        ufw_add "$n" 7000,7100 tcp
+        ufw_add "$n" 7011:7013 udp
+    done
+    for n in $SPEAKER_SOURCES4 $nets6; do
+        ufw_add "$n" 8090:8091 tcp
+        ufw_add "$n" 7014 udp
+        ufw_add "$n" 6001:6020 udp
+    done
+    ufw_status
+}
+
+ufw_disable() {
+    ufw_remove
+    echo "Airway firewall rules removed."
+}
+
+ufw_status() {
+    local rules
+    rules=$(ufw_rules)
+    if [ -n "$rules" ]; then echo "$rules"; else echo "No Airway firewall rules are set."; fi
+    if ! $UFW status 2>/dev/null | grep -q "Status: active"; then
+        echo "Note: ufw is turned off, so it isn't blocking Airway; these rules apply if you turn it on."
+    fi
+}
+
 status() {
     local found=0 zone
     for zone in $($FWC --get-active-zones | awk '!/^[[:space:]]/{print $1}'); do
@@ -134,6 +196,14 @@ status() {
     done
     [ "$found" = 1 ] || echo "No Airway firewall rules are active."
 }
+
+if [ "$BACKEND" = ufw ]; then
+    case "${1:-}" in
+        enable) ufw_enable; exit ;;
+        disable) ufw_disable; exit ;;
+        status) ufw_status; exit ;;
+    esac
+fi
 
 case "${1:-}" in
     enable) enable ;;

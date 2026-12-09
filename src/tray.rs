@@ -227,9 +227,10 @@ impl ksni::Tray for Tray {
             // "Fix firewall…" below fixes them); ⚠️ for everything else.
             for i in &v.issues {
                 let mark = if i.fix == crate::diagnose::Fix::Firewall { "\u{1f6d1}" } else { "\u{26a0}\u{fe0f}" };
+                // (FirewallMaybe: ufw *may* block it, so ⚠️ rather than 🛑.)
                 m.push(label(format!("{mark} {}", i.title)));
             }
-            if v.issues.iter().any(|i| i.fix == crate::diagnose::Fix::Firewall) {
+            if v.issues.iter().any(|i| i.fix.is_firewall()) {
                 if v.fixing_firewall {
                     m.push(label("    Updating firewall…"));
                 } else {
