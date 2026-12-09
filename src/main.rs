@@ -460,9 +460,6 @@ impl Controller {
                     self.view.casts = c;
                 }
             }
-            Command::EditConfig => {
-                let _ = self.ui.send(UiRequest::OpenFile(config::config_dir().join("config.json"))).await;
-            }
             Command::Quit => return false,
         }
         true
@@ -1012,14 +1009,6 @@ fn main() -> Result<()> {
                         let tx = cmd_tx.clone();
                         help_window::rename(&app, &current, move |name| {
                             let _ = tx.send(Command::SetReceiverName(name));
-                        });
-                    }
-                    UiRequest::OpenFile(path) => {
-                        let launcher = gtk::FileLauncher::new(Some(&gtk::gio::File::for_path(&path)));
-                        launcher.launch(None::<&gtk::Window>, None::<&gtk::gio::Cancellable>, |r| {
-                            if let Err(e) = r {
-                                log::warn!("opening file: {e}");
-                            }
                         });
                     }
                     UiRequest::Quit => break,

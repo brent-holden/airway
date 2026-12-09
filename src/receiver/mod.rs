@@ -57,8 +57,6 @@ pub enum UiRequest {
     AskPin { node: String, label: String },
     /// Ask for an AirPlay speaker's password.
     AskPassword { node: String, label: String, wrong: bool },
-    /// Open a file with the user's default app (via the portal in Flatpak).
-    OpenFile(std::path::PathBuf),
     /// Controller finished shutting down; quit the GTK app.
     Quit,
 }

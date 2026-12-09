@@ -29,7 +29,6 @@ pub enum Command {
     Recheck,
     About,
     Refresh,
-    EditConfig,
     Quit,
 }
 
@@ -327,7 +326,6 @@ impl ksni::Tray for Tray {
                     check("Remember audio destination", v.restore_audio, Command::ToggleRestoreAudio),
                     check("Start Airway at login", v.autostart, Command::ToggleAutostart),
                     action("Refresh speakers", "view-refresh-symbolic", Command::Refresh),
-                    action("Edit config file…", "document-edit-symbolic", Command::EditConfig),
                 ],
                 ..Default::default()
             }

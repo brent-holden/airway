@@ -16,7 +16,7 @@ Written in Rust. The receiver is a from-scratch implementation of the AirPlay mi
 
 ```sh
 sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
-sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.3.1/airway-0.3.1-1.fc45.x86_64.rpm
+sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.3.2/airway-0.3.2-1.fc45.x86_64.rpm
 ```
 
 Airway checks your firewall on startup. If something is blocked, the tray menu says so and offers **Fix firewall…**. Each release also has the source RPM, which you can rebuild for other Fedora versions with `rpmbuild --rebuild` or `mock --rebuild`.
@@ -25,7 +25,7 @@ Airway checks your firewall on startup. If something is blocked, the tray menu s
 
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak install --user https://github.com/brent-holden/airway/releases/download/v0.3.1/airway-0.3.1.flatpak
+flatpak install --user https://github.com/brent-holden/airway/releases/download/v0.3.2/airway-0.3.2.flatpak
 flatpak run io.github.airway.Airway
 ```
 
@@ -35,7 +35,7 @@ In the sandbox Airway uses Avahi and firewalld over D-Bus. It can't change the h
 
 ```sh
 packaging/build-rpm.sh          # builds dist/airway-*.src.rpm and the binary RPM in a clean mock chroot
-sudo dnf install dist/airway-0.3.1-*.x86_64.rpm
+sudo dnf install dist/airway-0.3.2-*.x86_64.rpm
 airway-firewall enable          # open the ports for your local network (uses sudo)
 ```
 
@@ -115,19 +115,16 @@ Selected destinations get a 🟢 on the left (🟡 while connecting), and their 
   - double-click, <kbd>F11</kbd> or the full-screen button (it appears when you move the mouse) toggles full screen
   - <kbd>Esc</kbd> leaves full screen; the mouse pointer hides itself in full screen
   - closing the window disconnects the iPad
-- **Settings**: rename the receiver, fullscreen by default, group speakers by type, remember the audio destination across restarts, start at login.
+- **Settings**: rename the receiver, receiver PIN, fullscreen by default, group speakers by type, remember the audio destination across restarts, start at login.
 
 CLI: `airway speakers` lists the AirPlay and Chromecast devices on the network.
 
-Config lives in `~/.config/airway/config.json`:
+Everything above is set from the menu. A few advanced options are only in `~/.config/airway/config.json`; quit Airway before editing it:
 
 | key | meaning |
 |---|---|
-| `receiver_name` | name shown on the iPad |
-| `width`, `height`, `max_fps` | display size advertised to the sender |
-| `latency_ms` | jitter buffer for mirrored video and audio |
-
-Restart Airway after editing it.
+| `width`, `height`, `max_fps` | display size advertised to iPads (default 1920×1080, 60 fps) |
+| `latency_ms` | jitter buffer for mirrored video and audio (default 120) |
 
 ## How it works
 
