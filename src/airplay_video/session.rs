@@ -7,6 +7,8 @@ use anyhow::{Context, Result, bail};
 use plist::{Dictionary, Value};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
@@ -309,7 +311,7 @@ fn describe_event(body: &[u8]) -> String {
     t.chars().take(600).collect()
 }
 
-async fn event_channel(mut sock: TcpStream, mut framer: Framer, state: tokio::sync::watch::Sender<Option<String>>) {
+async fn event_channel(mut sock: TcpStream, mut framer: Framer, state: tokio::sync::watch::Sender<Option<String>>, played: Arc<AtomicBool>) {
     let mut buf = [0u8; 4096];
     let mut plain = vec![];
     loop {
@@ -335,6 +337,9 @@ async fn event_channel(mut sock: TcpStream, mut framer: Framer, state: tokio::sy
             log::debug!("apple tv event: {} {}", head.lines().next().unwrap_or(""), describe_event(&body));
             if let Some(st) = playback_state(&body) {
                 log::info!("apple tv playback state: {st}");
+                if st == "playing" {
+                    played.store(true, Ordering::Relaxed);
+                }
                 let _ = state.send(Some(st));
             }
             let resp = format!("RTSP/1.0 200 OK\r\nCSeq: {cseq}\r\nContent-Length: 0\r\nAudio-Latency: 0\r\n\r\n");
@@ -357,6 +362,9 @@ pub struct Base {
     pub sender_id: String,
     /// Playback state reported on the event channel.
     pub state: tokio::sync::watch::Receiver<Option<String>>,
+    /// Set as soon as the TV reports "playing" (even if it pauses again
+    /// before anyone looks at `state`).
+    pub played: Arc<AtomicBool>,
 }
 
 impl Base {
@@ -409,6 +417,7 @@ impl Base {
         }
         let event_port = r.plist().and_then(|d| d.get("eventPort").and_then(Value::as_unsigned_integer)).unwrap_or(0) as u16;
         let (state_tx, state) = tokio::sync::watch::channel(None);
+        let played = Arc::new(AtomicBool::new(false));
         if event_port != 0 {
             // Keys are reversed: the receiver initiates on this channel.
             let (w, rd) = pv.keys("Events-Salt", "Events-Read-Encryption-Key", "Events-Write-Encryption-Key").unwrap();
@@ -423,9 +432,9 @@ impl Base {
                 }
             }
             let ev = ev.context("couldn't open the Apple TV's event channel")?;
-            tasks.push(tokio::spawn(event_channel(ev, Framer::new(w, rd), state_tx)));
+            tasks.push(tokio::spawn(event_channel(ev, Framer::new(w, rd), state_tx, played.clone())));
         }
-        Ok(Self { conn: c, pv, uri, tasks, addr, session_id, sender_id, state })
+        Ok(Self { conn: c, pv, uri, tasks, addr, session_id, sender_id, state, played })
     }
 
     pub async fn record(&mut self) -> Result<()> {
@@ -556,13 +565,13 @@ impl PlaySession {
             Some(other) if self.played => bail!("the Apple TV stopped playing ({other})"),
             Some(_) => {}
         }
-        if st.as_deref() == Some("playing") {
+        if st.as_deref() == Some("playing") || b.played.load(Ordering::Relaxed) {
             self.played = true;
         }
-        // Airway never pauses the TV, so a pause after playback started is
-        // a stall (AVPlayer ran out of buffer) that it may not recover from
-        // on its own: ask it to play again.
-        if st.as_deref() == Some("paused") && self.played && self.last_resume.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) {
+        // Airway never pauses the TV, so any pause is a stall (AVPlayer ran
+        // out of buffer, often right after starting) that it may not recover
+        // from on its own: ask it to play again.
+        if st.as_deref() == Some("paused") && self.last_resume.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) {
             log::info!("the Apple TV paused (stalled); asking it to resume");
             self.last_resume = Some(std::time::Instant::now());
             let mut c = Dictionary::new();
