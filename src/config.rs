@@ -6,7 +6,8 @@ use std::path::PathBuf;
 pub struct Config {
     /// Name shown in the iPad's Screen Mirroring list.
     pub receiver_name: String,
-    /// Start the receiver when the daemon starts.
+    /// Start the receiver when the daemon starts (off by default: nothing
+    /// listens on the network until the user turns it on).
     pub receiver_enabled: bool,
     /// Display size advertised to the sender (it scales to fit, keeping aspect).
     pub width: u32,
@@ -36,7 +37,7 @@ impl Default for Config {
             .unwrap_or_else(|| "Linux".into());
         Self {
             receiver_name: format!("Airway ({host})"),
-            receiver_enabled: true,
+            receiver_enabled: false,
             width: 1920,
             height: 1080,
             max_fps: 60,

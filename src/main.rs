@@ -15,20 +15,31 @@ use tray::{Command, Tray, View};
 const APP_ID: &str = "io.github.airway.Airway";
 
 fn autostart_path() -> PathBuf {
-    dirs::config_dir().unwrap_or_default().join("autostart").join(format!("{APP_ID}.desktop"))
+    // In a Flatpak, XDG_CONFIG_HOME points inside the sandbox; autostart
+    // entries must go to the host's ~/.config/autostart (granted via
+    // --filesystem=xdg-config/autostart:create).
+    let base = if airway::net::in_flatpak() {
+        dirs::home_dir().unwrap_or_default().join(".config")
+    } else {
+        dirs::config_dir().unwrap_or_default()
+    };
+    base.join("autostart").join(format!("{APP_ID}.desktop"))
 }
 
 fn set_autostart(on: bool) -> Result<()> {
     let p = autostart_path();
     if on {
-        let exe = std::env::current_exe()?;
+        let exec = if airway::net::in_flatpak() {
+            format!("flatpak run {APP_ID}")
+        } else {
+            std::env::current_exe()?.display().to_string()
+        };
         std::fs::create_dir_all(p.parent().unwrap())?;
         std::fs::write(
             &p,
             format!(
                 "[Desktop Entry]\nType=Application\nName=Airway\nComment=AirPlay sender and receiver\n\
-                 Exec={}\nIcon={APP_ID}\nX-GNOME-Autostart-enabled=true\n",
-                exe.display()
+                 Exec={exec}\nIcon={APP_ID}\nX-GNOME-Autostart-enabled=true\n"
             ),
         )?;
     } else if p.exists() {
@@ -201,6 +212,7 @@ impl Controller {
                                             title: format!("Why can't Airway play to {}?", dev.label),
                                             text: adv,
                                             can_fix: false,
+                                            copy: None,
                                             recheck: true,
                                         })
                                         .await;
@@ -218,6 +230,10 @@ impl Controller {
                 }
                 self.set_targets(t).await;
             }
+            Command::FixFirewall if !diagnose::can_autofix() => {
+                // Sandboxed (or no pkexec): explain and offer the command.
+                return Box::pin(self.command(Command::ShowHelp)).await;
+            }
             Command::FixFirewall => {
                 self.view.fixing_firewall = true;
                 self.push_view().await;
@@ -233,9 +249,11 @@ impl Controller {
             }
             Command::ShowHelp => {
                 let text = self.help_text();
-                let can_fix = self.view.issues.iter().any(|i| i.fix == diagnose::Fix::Firewall);
+                let fw = self.view.issues.iter().any(|i| i.fix == diagnose::Fix::Firewall);
+                let can_fix = fw && diagnose::can_autofix();
+                let copy = fw.then(diagnose::fix_command);
                 let title = "Airway — setup needed".to_string();
-                let _ = self.ui.send(UiRequest::ShowHelp { title, text, can_fix, recheck: true }).await;
+                let _ = self.ui.send(UiRequest::ShowHelp { title, text, can_fix, copy, recheck: true }).await;
             }
             Command::Recheck => {
                 self.probe_airplay().await;
@@ -290,9 +308,7 @@ impl Controller {
                 }
             }
             Command::EditConfig => {
-                let _ = tokio::process::Command::new("xdg-open")
-                    .arg(config::config_dir().join("config.json"))
-                    .spawn();
+                let _ = self.ui.send(UiRequest::OpenFile(config::config_dir().join("config.json"))).await;
             }
             Command::Quit => return false,
         }
@@ -593,7 +609,7 @@ fn main() -> Result<()> {
                             w.close();
                         }
                     }
-                    UiRequest::ShowHelp { title, text, can_fix, recheck } => {
+                    UiRequest::ShowHelp { title, text, can_fix, copy, recheck } => {
                         let tx = cmd_tx.clone();
                         let tx2 = cmd_tx.clone();
                         let recheck: Option<Box<dyn Fn()>> = recheck.then(|| {
@@ -601,11 +617,19 @@ fn main() -> Result<()> {
                                 let _ = tx2.send(Command::Recheck);
                             }) as Box<dyn Fn()>
                         });
-                        help_window::show(&app, &title, &text, can_fix, move || {
+                        help_window::show(&app, &title, &text, can_fix, copy, move || {
                             let _ = tx.send(Command::FixFirewall);
                         }, recheck);
                     }
                     UiRequest::ShowAbout => help_window::about(&app),
+                    UiRequest::OpenFile(path) => {
+                        let launcher = gtk::FileLauncher::new(Some(&gtk::gio::File::for_path(&path)));
+                        launcher.launch(None::<&gtk::Window>, None::<&gtk::gio::Cancellable>, |r| {
+                            if let Err(e) = r {
+                                log::warn!("opening file: {e}");
+                            }
+                        });
+                    }
                     UiRequest::Quit => break,
                 }
             }

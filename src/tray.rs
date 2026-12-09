@@ -106,7 +106,7 @@ impl Light {
         match self {
             Light::On => "🟢",
             Light::Connecting => "🟡",
-            Light::Blocked => "🔒",
+            Light::Blocked => "\u{26a0}\u{fe0f}",
             // Unselected: blank space the width of an emoji so names align.
             Light::Off => "\u{2003}\u{2009}",
         }
@@ -239,7 +239,18 @@ impl ksni::Tray for Tray {
         }
         m.push(MenuItem::Separator);
 
-        m.push(check(format!("AirPlay receiver: \"{}\"", v.receiver_name), v.receiver_on, Command::ToggleReceiver));
+        m.push(
+            StandardItem {
+                label: format!(
+                    "{}  AirPlay receiver: \"{}\"",
+                    if v.receiver_on { "\u{2705}" } else { "\u{2003}\u{2009}" },
+                    v.receiver_name
+                ),
+                activate: Box::new(|t: &mut Tray| t.send(Command::ToggleReceiver)),
+                ..Default::default()
+            }
+            .into(),
+        );
         if let Some(err) = &v.receiver_error {
             m.push(label(format!("    ⚠ {err}")));
         } else if let Some(c) = &v.client {
@@ -247,6 +258,8 @@ impl ksni::Tray for Tray {
             m.push(action("    Disconnect", "media-playback-stop-symbolic", Command::DisconnectClient));
         } else if v.receiver_on {
             m.push(label("    Waiting for an iPad or iPhone…"));
+        } else {
+            m.push(label("    Off. Click to let iPads and iPhones mirror here"));
         }
         m.push(MenuItem::Separator);
 

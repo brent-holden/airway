@@ -8,6 +8,7 @@ pub fn show(
     title: &str,
     text: &str,
     can_fix: bool,
+    copy: Option<String>,
     on_fix: impl Fn() + 'static,
     on_recheck: Option<Box<dyn Fn()>>,
 ) {
@@ -48,6 +49,18 @@ pub fn show(
             }
         });
         buttons.append(&fix);
+    }
+    if let Some(cmd) = copy {
+        let b = gtk::Button::with_label("Copy command");
+        b.set_tooltip_text(Some(&cmd));
+        if !can_fix {
+            b.add_css_class("suggested-action");
+        }
+        b.connect_clicked(move |b| {
+            b.clipboard().set_text(&cmd);
+            b.set_label("Copied");
+        });
+        buttons.append(&b);
     }
     if let Some(recheck) = on_recheck {
         let b = gtk::Button::with_label("Check again");

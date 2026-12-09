@@ -106,7 +106,7 @@ fn classify(status: u16) -> Access {
 pub fn short_reason(access: &Access) -> &'static str {
     match access {
         Access::Ok => "",
-        Access::Forbidden => "blocked by its AirPlay settings",
+        Access::Forbidden => "blocked by its settings",
         Access::NeedsAuth(_) => "needs a password (unsupported)",
         Access::Unreachable(_) => "not reachable",
         Access::Other(_) => "refused",

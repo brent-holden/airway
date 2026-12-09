@@ -1,9 +1,11 @@
 pub mod audio_out;
+pub mod avahi;
 pub mod cast;
 pub mod config;
 pub mod diagnose;
 pub mod help_window;
 pub mod icons;
+pub mod net;
 pub mod raop_probe;
 pub mod receiver;
 pub mod tray;

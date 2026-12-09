@@ -6,6 +6,8 @@ use anyhow::Result;
 use std::net::IpAddr;
 use tokio::process::Command;
 
+const HELPER: &str = include_str!("../scripts/airway-firewall");
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Fix {
     /// Run `airway-firewall enable` (as root).
@@ -20,11 +22,6 @@ pub struct Issue {
     /// Explanation + what to do, for the details window.
     pub detail: String,
     pub fix: Fix,
-}
-
-async fn run(cmd: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new(cmd).args(args).output().await.ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 // ---------------------------------------------------------------- networks
@@ -114,6 +111,7 @@ fn attr<'a>(rule: &'a str, key: &str) -> Option<&'a str> {
 }
 
 /// The `key: value` lines of a `firewall-cmd --list-all` style block.
+#[cfg(test)]
 fn field<'a>(block: &'a str, key: &str) -> &'a str {
     block
         .lines()
@@ -122,6 +120,7 @@ fn field<'a>(block: &'a str, key: &str) -> &'a str {
         .unwrap_or("")
 }
 
+#[cfg(test)]
 fn rich_rules(block: &str) -> Vec<String> {
     let mut out = vec![];
     let mut in_rules = false;
@@ -141,45 +140,61 @@ fn rich_rules(block: &str) -> Vec<String> {
     out
 }
 
+type Settings = std::collections::HashMap<String, zbus::zvariant::OwnedValue>;
+
+fn get<T>(s: &Settings, key: &str) -> Option<T>
+where
+    T: TryFrom<zbus::zvariant::OwnedValue>,
+{
+    s.get(key)?.try_clone().ok().and_then(|v| T::try_from(v).ok())
+}
+
 impl Firewall {
-    /// Reads the zone that `iface` belongs to, plus active policies that
-    /// apply to traffic from that zone to the host. None if firewalld isn't
-    /// running (then nothing is blocked by it).
+    /// Reads, over D-Bus, the zone that `iface` belongs to plus active
+    /// policies that apply to traffic from that zone to the host. None if
+    /// firewalld isn't running (then nothing is blocked by it). Works
+    /// unprivileged and from a Flatpak (system-talk-name FirewallD1).
     pub async fn load(iface: &str) -> Option<Firewall> {
-        run("firewall-cmd", &["--state"]).await?;
-        let zone = match run("firewall-cmd", &[&format!("--get-zone-of-interface={iface}")]).await {
-            Some(z) => z.trim().to_string(),
-            None => run("firewall-cmd", &["--get-default-zone"]).await?.trim().to_string(),
+        use zbus::Proxy;
+        const DEST: &str = "org.fedoraproject.FirewallD1";
+        const PATH: &str = "/org/fedoraproject/FirewallD1";
+        let conn = zbus::Connection::system().await.ok()?;
+        let main = Proxy::new(&conn, DEST, PATH, "org.fedoraproject.FirewallD1").await.ok()?;
+        let zones = Proxy::new(&conn, DEST, PATH, "org.fedoraproject.FirewallD1.zone").await.ok()?;
+        let policies = Proxy::new(&conn, DEST, PATH, "org.fedoraproject.FirewallD1.policy").await.ok()?;
+
+        let zone: String = match zones.call("getZoneOfInterface", &(iface,)).await {
+            Ok(z) if !String::is_empty(&z) => z,
+            _ => main.call("getDefaultZone", &()).await.ok()?,
         };
-        let mut blocks = vec![run("firewall-cmd", &[&format!("--zone={zone}"), "--list-all"]).await?];
-        if let Some(all) = run("firewall-cmd", &["--list-all-policies"]).await {
-            for block in split_blocks(&all) {
-                let active = block.lines().next().is_some_and(|l| l.contains("(active)"));
-                let ingress = field(&block, "ingress-zones");
-                let egress = field(&block, "egress-zones");
-                let from_us = ingress.split_whitespace().any(|z| z == zone || z == "ANY");
-                if active && from_us && egress.split_whitespace().any(|z| z == "HOST") {
-                    blocks.push(block);
+        let mut blocks: Vec<Settings> = vec![zones.call("getZoneSettings2", &(zone.as_str(),)).await.ok()?];
+        type Active = std::collections::HashMap<String, std::collections::HashMap<String, Vec<String>>>;
+        if let Ok(active) = policies.call::<_, _, Active>("getActivePolicies", &()).await {
+            for (name, z) in active {
+                let ingress = z.get("ingress_zones").cloned().unwrap_or_default();
+                let egress = z.get("egress_zones").cloned().unwrap_or_default();
+                if ingress.iter().any(|i| *i == zone || i == "ANY") && egress.iter().any(|e| e == "HOST") {
+                    if let Ok(p) = policies.call::<_, _, Settings>("getPolicySettings", &(name.as_str(),)).await {
+                        blocks.push(p);
+                    }
                 }
             }
         }
+
         let mut fw = Firewall { zone, ..Default::default() };
-        let mut service_cache = std::collections::HashMap::new();
+        let mut cache: std::collections::HashMap<String, Vec<(Proto, u16, u16)>> = Default::default();
         for b in &blocks {
-            if field(b, "target").eq_ignore_ascii_case("ACCEPT") {
+            if get::<String>(b, "target").is_some_and(|t| t.eq_ignore_ascii_case("ACCEPT")) {
                 fw.accept_all = true;
             }
-            let mut add = |source: Option<Net>, ports: Vec<(Proto, u16, u16)>| {
-                for (proto, lo, hi) in ports {
-                    fw.allows.push(Allow { source, proto, lo, hi });
-                }
-            };
-            add(None, parse_ports(field(b, "ports")));
-            for svc in field(b, "services").split_whitespace() {
-                let ports = service_ports(svc, &mut service_cache).await;
-                add(None, ports);
+            let mut ports = ports_of(get::<Vec<(String, String)>>(b, "ports").unwrap_or_default());
+            for svc in get::<Vec<String>>(b, "services").unwrap_or_default() {
+                ports.extend(service_ports(&main, &svc, &mut cache).await);
             }
-            for r in rich_rules(b) {
+            for (proto, lo, hi) in ports {
+                fw.allows.push(Allow { source: None, proto, lo, hi });
+            }
+            for r in get::<Vec<String>>(b, "rules_str").unwrap_or_default() {
                 if !r.trim_end().ends_with("accept") || r.contains(" NOT") || r.contains("source-port") {
                     continue;
                 }
@@ -190,11 +205,15 @@ impl Firewall {
                     },
                     None => None,
                 };
-                if let Some(svc) = attr(&r, "name") {
-                    let ports = service_ports(svc, &mut service_cache).await;
-                    add(source, ports);
+                let ports = if let Some(svc) = attr(&r, "name") {
+                    service_ports(&main, svc, &mut cache).await
                 } else if let (Some(port), Some(proto)) = (attr(&r, "port"), attr(&r, "protocol")) {
-                    add(source, parse_ports(&format!("{port}/{proto}")));
+                    parse_ports(&format!("{port}/{proto}"))
+                } else {
+                    continue;
+                };
+                for (proto, lo, hi) in ports {
+                    fw.allows.push(Allow { source, proto, lo, hi });
                 }
             }
         }
@@ -210,27 +229,21 @@ impl Firewall {
     }
 }
 
-fn split_blocks(all: &str) -> Vec<String> {
-    let mut out: Vec<String> = vec![];
-    for l in all.lines() {
-        if !l.starts_with(char::is_whitespace) && !l.trim().is_empty() {
-            out.push(String::new());
-        }
-        if let Some(b) = out.last_mut() {
-            b.push_str(l);
-            b.push('\n');
-        }
-    }
-    out
+fn ports_of(pairs: Vec<(String, String)>) -> Vec<(Proto, u16, u16)> {
+    parse_ports(&pairs.iter().map(|(p, proto)| format!("{p}/{proto}")).collect::<Vec<_>>().join(" "))
 }
 
-async fn service_ports(svc: &str, cache: &mut std::collections::HashMap<String, Vec<(Proto, u16, u16)>>) -> Vec<(Proto, u16, u16)> {
+async fn service_ports(
+    main: &zbus::Proxy<'_>,
+    svc: &str,
+    cache: &mut std::collections::HashMap<String, Vec<(Proto, u16, u16)>>,
+) -> Vec<(Proto, u16, u16)> {
     if let Some(p) = cache.get(svc) {
         return p.clone();
     }
-    let ports = match run("firewall-cmd", &[&format!("--info-service={svc}")]).await {
-        Some(info) => parse_ports(field(&info, "ports")),
-        None => vec![],
+    let ports = match main.call::<_, _, Settings>("getServiceSettings2", &(svc,)).await {
+        Ok(s) => ports_of(get::<Vec<(String, String)>>(&s, "ports").unwrap_or_default()),
+        Err(_) => vec![],
     };
     cache.insert(svc.to_string(), ports.clone());
     ports
@@ -246,11 +259,7 @@ pub struct Inputs {
 
 /// The interface and gateway of the default route.
 pub async fn lan() -> Option<(String, Option<IpAddr>)> {
-    let r = run("ip", &["-4", "route", "show", "default"]).await?;
-    let f: Vec<&str> = r.lines().next()?.split_whitespace().collect();
-    let dev = f.iter().position(|w| *w == "dev").and_then(|i| f.get(i + 1))?.to_string();
-    let gw = f.iter().position(|w| *w == "via").and_then(|i| f.get(i + 1)).and_then(|g| g.parse().ok());
-    Some((dev, gw))
+    crate::net::default_route()
 }
 
 fn list_ports(ports: &[(Proto, u16)]) -> String {
@@ -270,8 +279,8 @@ pub async fn firewall_issues(inp: &Inputs) -> Vec<Issue> {
     let Some((dev, gw)) = lan().await else { return vec![] };
     let Some(fw) = Firewall::load(&dev).await else { return vec![] };
     let mut issues = vec![];
-    let fix = "Click \"Fix firewall…\" (asks for your password), or run:\n    airway-firewall enable\n\
-               That allows only these ports, only from your local network. Re-run it if you move to another network.";
+    let fix = fix_hint();
+    let fix = fix.as_str();
 
     if inp.receiver_on {
         // Any LAN address will do as the sample source; use the gateway.
@@ -338,11 +347,9 @@ pub async fn firewall_issues(inp: &Inputs) -> Vec<Issue> {
 pub async fn route_issues(lan_dev: &str, airplay: &[(String, IpAddr)]) -> Vec<Issue> {
     let mut by_dev: std::collections::BTreeMap<String, Vec<String>> = Default::default();
     for (name, ip) in airplay {
-        let Some(r) = run("ip", &["route", "get", &ip.to_string()]).await else { continue };
-        let f: Vec<&str> = r.split_whitespace().collect();
-        let Some(dev) = f.iter().position(|w| *w == "dev").and_then(|i| f.get(i + 1)) else { continue };
-        if *dev != lan_dev {
-            by_dev.entry(dev.to_string()).or_default().push(format!("{name} ({ip})"));
+        let Some(dev) = crate::net::route_iface(*ip) else { continue };
+        if dev != lan_dev && dev != "lo" {
+            by_dev.entry(dev).or_default().push(format!("{name} ({ip})"));
         }
     }
     by_dev
@@ -367,6 +374,41 @@ pub async fn route_issues(lan_dev: &str, airplay: &[(String, IpAddr)]) -> Vec<Is
             }
         })
         .collect()
+}
+
+/// The shell command that fixes the firewall. In a Flatpak the helper is
+/// written somewhere the host can see (~/.var/app/<id>/data), because the
+/// sandbox can't change the host firewall itself.
+pub fn fix_command() -> String {
+    if crate::net::in_flatpak() {
+        let path = crate::config::data_dir().join("airway-firewall");
+        let _ = std::fs::create_dir_all(crate::config::data_dir());
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(HELPER) {
+            let _ = std::fs::write(&path, HELPER);
+        }
+        format!("sudo bash '{}' enable", path.display())
+    } else {
+        match firewall_helper() {
+            Some(p) if p.starts_with("/usr/bin") => "airway-firewall enable".into(),
+            Some(p) => format!("'{}' enable", p.display()),
+            None => "airway-firewall enable".into(),
+        }
+    }
+}
+
+/// Can we fix the firewall from here with a password prompt?
+pub fn can_autofix() -> bool {
+    !crate::net::in_flatpak() && firewall_helper().is_some() && std::path::Path::new("/usr/bin/pkexec").exists()
+}
+
+fn fix_hint() -> String {
+    let cmd = fix_command();
+    let how = if can_autofix() {
+        format!("Click \"Fix firewall…\" (asks for your password), or run this in a terminal:\n    {cmd}")
+    } else {
+        format!("Run this in a terminal (Airway can't change the firewall from inside its sandbox):\n    {cmd}")
+    };
+    format!("{how}\nThat allows only these ports, only from your local network. Re-run it if you move to another network.")
 }
 
 /// Path of the airway-firewall helper, if installed.

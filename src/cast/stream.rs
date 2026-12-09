@@ -65,22 +65,6 @@ async fn unload_null_sinks() {
     }
 }
 
-/// Our address on `iface` in the same family as `peer`. Preferred over the
-/// routing table, which may point at a VPN (e.g. a Tailscale subnet route
-/// covering another VLAN of the home network).
-pub async fn iface_ip(iface: &str, peer: IpAddr) -> Option<IpAddr> {
-    let fam = if peer.is_ipv4() { "-4" } else { "-6" };
-    let out = tokio::process::Command::new("ip").args([fam, "-o", "addr", "show", "dev", iface, "scope", "global"]).output().await.ok()?;
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter_map(|l| {
-            let mut it = l.split_whitespace();
-            it.position(|w| w == "inet" || w == "inet6")?;
-            it.next()?.split('/').next()?.parse::<IpAddr>().ok()
-        })
-        .next()
-}
-
 /// Our address as seen from `peer` (the interface the kernel would route by).
 pub async fn local_ip_for(peer: IpAddr) -> Result<IpAddr> {
     let bind: SocketAddr = if peer.is_ipv4() { "0.0.0.0:0".parse()? } else { "[::]:0".parse()? };
@@ -149,7 +133,7 @@ impl Streamer {
             }
         }
         self.allowed.lock().unwrap().insert(device);
-        let ip = match iface_ip(iface, device).await {
+        let ip = match crate::net::iface_addr(iface, device) {
             Some(ip) => ip,
             None => local_ip_for(device).await?,
         };

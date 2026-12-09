@@ -1,0 +1,60 @@
+app-id: io.github.airway.Airway
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: airway
+finish-args:
+  # Discovery, receiving (AirPlay ports) and streaming (Chromecast/AirPlay)
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  # GL rendering + VA-API video decoding
+  - --device=dri
+  # Audio routing via pipewire-pulse (pactl), playback of mirrored audio
+  - --socket=pulseaudio
+  # Tray icon (StatusNotifierItem)
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --own-name=org.kde.*
+  # Bonjour (publish receiver, find Chromecasts) and read-only firewall checks
+  - --system-talk-name=org.freedesktop.Avahi
+  - --system-talk-name=org.fedoraproject.FirewallD1
+  # "Start Airway at login"
+  - --filesystem=xdg-config/autostart:create
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+modules:
+  - name: airway
+    buildsystem: simple
+    build-options:
+      env:
+        CARGO_HOME: /run/build/airway/cargo
+        CARGO_NET_OFFLINE: 'true'
+    build-commands:
+      - mkdir -p .cargo
+      - |
+        cat > .cargo/config.toml <<'TOML'
+        [source.crates-io]
+        replace-with = "vendored-sources"
+        [source.vendored-sources]
+        directory = "vendor"
+        TOML
+      - cargo build --release --offline --locked
+      - install -Dm755 target/release/airway /app/bin/airway
+      - install -Dm644 data/io.github.airway.Airway.desktop /app/share/applications/io.github.airway.Airway.desktop
+      - install -Dm644 data/io.github.airway.Airway.metainfo.xml /app/share/metainfo/io.github.airway.Airway.metainfo.xml
+      - install -Dm644 data/io.github.airway.Airway.svg /app/share/icons/hicolor/scalable/apps/io.github.airway.Airway.svg
+      - for f in data/icons/io.github.airway.Airway-*-symbolic.svg; do install -Dm644 "$f" /app/share/icons/hicolor/scalable/status/$(basename "$f"); done
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - target
+          - dist
+          - .flatpak-builder
+          - build-dir
+      - type: archive
+        path: ../../dist/flatpak-vendor.tar.xz
+        dest: vendor

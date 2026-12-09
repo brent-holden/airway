@@ -1,9 +1,8 @@
 //! Finds Google Cast devices (`_googlecast._tcp`) through Avahi.
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use std::net::IpAddr;
 use std::time::Duration;
-use tokio::process::Command;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CastDevice {
@@ -29,81 +28,22 @@ impl CastDevice {
     }
 }
 
-/// Undo avahi-browse's `\DDD` (decimal byte) and `\x` escaping.
-fn unescape(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'\\' && i + 3 < b.len() && b[i + 1..i + 4].iter().all(u8::is_ascii_digit) {
-            let v: u32 = s[i + 1..i + 4].parse().unwrap_or(63);
-            out.push(v.min(255) as u8);
-            i += 4;
-        } else if b[i] == b'\\' && i + 1 < b.len() {
-            out.push(b[i + 1]);
-            i += 2;
-        } else {
-            out.push(b[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-/// Splits avahi's TXT field (`"k=v" "k2=v2"`) into key/value pairs.
-fn parse_txt(field: &str) -> Vec<(String, String)> {
-    let mut out = vec![];
-    let mut cur = String::new();
-    let mut in_q = false;
-    let mut esc = false;
-    for c in field.chars() {
-        if in_q {
-            if esc {
-                cur.push('\\');
-                cur.push(c);
-                esc = false;
-            } else if c == '\\' {
-                esc = true;
-            } else if c == '"' {
-                in_q = false;
-                let v = unescape(&cur);
-                if let Some((k, val)) = v.split_once('=') {
-                    out.push((k.to_string(), val.to_string()));
-                }
-                cur.clear();
-            } else {
-                cur.push(c);
-            }
-        } else if c == '"' {
-            in_q = true;
-        }
-    }
-    out
-}
-
-pub fn parse(output: &str) -> Vec<CastDevice> {
+/// Builds the device list from resolved `_googlecast._tcp` records.
+pub fn from_records(records: &[crate::avahi::Resolved]) -> Vec<CastDevice> {
     let mut found: Vec<CastDevice> = vec![];
-    for line in output.lines() {
-        // =;iface;proto;name;type;domain;host;addr;port;txt
-        let f: Vec<&str> = line.splitn(10, ';').collect();
-        if f.len() < 10 || f[0] != "=" {
-            continue;
+    for r in records {
+        if matches!(r.addr, IpAddr::V6(a) if a.segments()[0] & 0xffc0 == 0xfe80) {
+            continue; // link-local needs a scope id; IPv4/ULA records exist too
         }
-        let Ok(addr) = f[7].parse::<IpAddr>() else { continue };
-        if matches!(addr, IpAddr::V6(a) if a.segments()[0] & 0xffc0 == 0xfe80) {
-            continue; // link-local needs a scope id; IPv4/ULA entries exist too
-        }
-        let Ok(port) = f[8].parse::<u16>() else { continue };
-        let txt = parse_txt(f[9]);
-        let get = |k: &str| txt.iter().find(|(kk, _)| kk == k).map(|(_, v)| v.clone());
+        let get = |k: &str| r.txt.iter().find(|(kk, _)| kk == k).map(|(_, v)| v.clone());
         let Some(id) = get("id") else { continue };
         let dev = CastDevice {
-            name: get("fn").unwrap_or_else(|| unescape(f[3])),
+            name: get("fn").unwrap_or_else(|| r.name.clone()),
             model: get("md").unwrap_or_default(),
             id,
-            addr,
-            port,
-            iface: f[1].to_string(),
+            addr: r.addr,
+            port: r.port,
+            iface: r.iface.clone(),
             members: vec![],
         };
         match found.iter_mut().find(|d| d.id == dev.id) {
@@ -120,14 +60,8 @@ pub fn parse(output: &str) -> Vec<CastDevice> {
 }
 
 pub async fn discover() -> Result<Vec<CastDevice>> {
-    let out = tokio::time::timeout(
-        Duration::from_secs(8),
-        Command::new("avahi-browse").args(["-rptk", "_googlecast._tcp"]).output(),
-    )
-    .await
-    .context("avahi-browse timed out")?
-    .context("running avahi-browse (install avahi-tools)")?;
-    let mut devs = parse(&String::from_utf8_lossy(&out.stdout));
+    let records = crate::avahi::browse("_googlecast._tcp", Duration::from_secs(4)).await?;
+    let mut devs = from_records(&records);
     let lookups = devs.iter().enumerate().filter(|(_, d)| d.is_group()).map(|(i, d)| {
         let d = d.clone();
         async move { (i, group_members(&d).await) }
@@ -238,18 +172,29 @@ pub fn plan(selected: &[CastDevice], all: &[CastDevice]) -> (Vec<(CastDevice, Ve
 mod tests {
     use super::*;
 
+    fn rec(iface: &str, addr: &str, port: u16, txt: &[(&str, &str)]) -> crate::avahi::Resolved {
+        crate::avahi::Resolved {
+            iface: iface.into(),
+            name: "svc".into(),
+            host: "h.local".into(),
+            addr: addr.parse().unwrap(),
+            port,
+            txt: txt.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+        }
+    }
+
     #[test]
-    fn parses_avahi_output() {
-        let s = r#"+;wlp0s20f3;IPv4;Google-Home-Mini-c13d;_googlecast._tcp;local
-=;wlp0s20f3;IPv4;Google-Home-Mini-c13d;_googlecast._tcp;local;c13d.local;192.0.2.15;8009;"rs=" "fn=Alex\226\128\153s Office" "md=Google Home Mini" "id=c13de996"
-=;wlp0s20f3;IPv6;Google-Home-Mini-c13d;_googlecast._tcp;local;c13d.local;2001:db8::5;8009;"fn=Alex\226\128\153s Office" "md=Google Home Mini" "id=c13de996"
-=;wlp0s20f3;IPv4;Google-Cast-Group-03EC;_googlecast._tcp;local;77ec.local;192.0.2.51;32099;"fn=Whole Home" "md=Google Cast Group" "id=03EC-A4"
-"#;
-        let d = parse(s);
+    fn maps_records() {
+        let r = vec![
+            rec("eth0", "2001:db8::5", 8009, &[("fn", "Alex’s Office"), ("md", "Google Home Mini"), ("id", "c13de996")]),
+            rec("eth0", "192.0.2.15", 8009, &[("fn", "Alex’s Office"), ("md", "Google Home Mini"), ("id", "c13de996")]),
+            rec("eth0", "fe80::1", 8009, &[("fn", "LL"), ("id", "ll")]),
+            rec("eth0", "192.0.2.51", 32099, &[("fn", "Whole Home"), ("md", "Google Cast Group"), ("id", "03EC-A4")]),
+        ];
+        let d = from_records(&r);
         assert_eq!(d.len(), 2);
         assert_eq!(d[0].name, "Alex’s Office");
-        assert_eq!(d[0].addr.to_string(), "192.0.2.15");
-        assert_eq!(d[1].name, "Whole Home");
+        assert_eq!(d[0].addr.to_string(), "192.0.2.15", "IPv4 preferred");
         assert_eq!(d[1].port, 32099);
         assert!(d[1].is_group());
     }

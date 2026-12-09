@@ -28,13 +28,11 @@ BuildRequires:  desktop-file-utils
 BuildRequires:  libappstream-glib
 BuildRequires:  firewalld-filesystem
 
-# Bonjour advertisement and discovery
+# Bonjour advertisement and discovery (over D-Bus)
 Requires:       avahi
-Requires:       avahi-tools
 # Audio routing (PipeWire RAOP sinks, null/combine sinks)
 Requires:       pipewire-pulseaudio
 Requires:       pulseaudio-utils
-Requires:       pipewire-utils
 # GStreamer: appsrc/convert (base), pulsesrc/lame/autoaudiosink (good),
 # h264parse/VA-API/fdkaac (bad-free), video window (gtk4)
 Requires:       gstreamer1-plugins-base
@@ -110,7 +108,7 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{app_id}.meta
 %{_datadir}/applications/%{app_id}.desktop
 %{_metainfodir}/%{app_id}.metainfo.xml
 %{_datadir}/icons/hicolor/scalable/apps/%{app_id}.svg
-%{_datadir}/icons/hicolor/scalable/status/airway-*-symbolic.svg
+%{_datadir}/icons/hicolor/scalable/status/%{app_id}-*-symbolic.svg
 %{_prefix}/lib/firewalld/services/airway.xml
 %{_prefix}/lib/firewalld/services/airway-speakers.xml
 

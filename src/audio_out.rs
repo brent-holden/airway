@@ -67,20 +67,43 @@ pub async fn ensure_discovery() -> Result<()> {
     Ok(())
 }
 
-/// Every audio sink as (node.name, description).
+/// Every audio sink as (node name, description). Uses pactl's text output
+/// (its JSON mode mangles non-ASCII names) over the PulseAudio socket, which
+/// also works from a Flatpak sandbox.
 async fn sinks() -> Result<Vec<(String, String)>> {
-    let dump: Value = serde_json::from_str(&run("pw-dump", &[]).await?)?;
+    Ok(parse_sinks(&pactl(&["list", "sinks"]).await?))
+}
+
+fn parse_sinks(text: &str) -> Vec<(String, String)> {
     let mut out = vec![];
-    for o in dump.as_array().into_iter().flatten() {
-        let props = &o["info"]["props"];
-        if props["media.class"] != "Audio/Sink" {
-            continue;
+    let mut name: Option<String> = None;
+    for line in text.lines() {
+        let t = line.trim();
+        if let Some(n) = t.strip_prefix("Name: ") {
+            name = Some(n.to_string());
+        } else if let Some(d) = t.strip_prefix("Description: ") {
+            if let Some(n) = name.take() {
+                out.push((n, d.to_string()));
+            }
         }
-        let Some(name) = props["node.name"].as_str() else { continue };
-        let desc = props["node.description"].as_str().unwrap_or(name);
-        out.push((name.to_string(), desc.to_string()));
     }
-    Ok(out)
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn parses_pactl_sinks() {
+        let t = "Sink #427\n\tState: SUSPENDED\n\tName: alsa_output.usb\n\tDescription: Logi Dock\n\n\
+                 Sink #1964\n\tName: raop_sink.Alexs-Mac.local.192.0.2.8.7000\n\tDescription: Alex’s MacBook\n";
+        assert_eq!(
+            super::parse_sinks(t),
+            vec![
+                ("alsa_output.usb".to_string(), "Logi Dock".to_string()),
+                ("raop_sink.Alexs-Mac.local.192.0.2.8.7000".to_string(), "Alex’s MacBook".to_string())
+            ]
+        );
+    }
 }
 
 /// AirPlay receivers on the network, excluding ourselves.

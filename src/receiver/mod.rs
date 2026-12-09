@@ -46,8 +46,10 @@ pub enum UiRequest {
     },
     CloseVideo,
     /// Show the "setup needed" window.
-    ShowHelp { title: String, text: String, can_fix: bool, recheck: bool },
+    ShowHelp { title: String, text: String, can_fix: bool, copy: Option<String>, recheck: bool },
     ShowAbout,
+    /// Open a file with the user's default app (via the portal in Flatpak).
+    OpenFile(std::path::PathBuf),
     /// Controller finished shutting down; quit the GTK app.
     Quit,
 }
@@ -184,7 +186,7 @@ impl Receiver {
             shutdown: tokio::sync::watch::channel(false).0,
         });
 
-        let mut adv = mdns::Advertisement::start(&settings.name, &mac, &pk, RTSP_PORT)?;
+        let mut adv = mdns::Advertisement::start(&settings.name, &mac, &pk, RTSP_PORT).await?;
         let ev = shared.events.clone();
         let adv_task = tokio::spawn(async move {
             let msg = adv.failed().await;
