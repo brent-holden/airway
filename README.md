@@ -16,7 +16,7 @@ Written in Rust. The receiver is a from-scratch implementation of the AirPlay mi
 
 ```sh
 sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
-sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.3.3/airway-0.3.3-1.fc45.x86_64.rpm
+sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.4.0/airway-0.4.0-1.fc45.x86_64.rpm
 ```
 
 Airway checks your firewall on startup. If something is blocked, the tray menu says so and offers **Fix firewall…**. Each release also has the source RPM, which you can rebuild for other Fedora versions with `rpmbuild --rebuild` or `mock --rebuild`.
@@ -25,7 +25,7 @@ Airway checks your firewall on startup. If something is blocked, the tray menu s
 
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak install --user https://github.com/brent-holden/airway/releases/download/v0.3.3/airway-0.3.3.flatpak
+flatpak install --user https://github.com/brent-holden/airway/releases/download/v0.4.0/airway-0.4.0.flatpak
 flatpak run io.github.airway.Airway
 ```
 
@@ -35,7 +35,7 @@ In the sandbox Airway uses Avahi and firewalld over D-Bus. It can't change the h
 
 ```sh
 packaging/build-rpm.sh          # builds dist/airway-*.src.rpm and the binary RPM in a clean mock chroot
-sudo dnf install dist/airway-0.3.3-*.x86_64.rpm
+sudo dnf install dist/airway-0.4.0-*.x86_64.rpm
 airway-firewall enable          # open the ports for your local network (uses sudo)
 ```
 
@@ -74,7 +74,9 @@ Apple TVs on tvOS 27 refuse older-style AirPlay from a Linux computer, but accep
 - **Audio** uses AirPlay 2: Airway creates a PipeWire output for the Apple TV and streams it as encrypted RTP. It works in multi-room like any other speaker.
 - **Mirror screen to** opens GNOME's screen-sharing picker. Your screen (or one window) and your desktop sound go to the TV, with about 2–4 s of delay, as a live HLS stream that the Apple TV plays. Click the TV again to stop. Tested on tvOS 27.2. Modern tvOS needs the AirPlay 2 "play queue" flow (a remote-control stream plus `/command` with `insertPlayQueueItem`), following [pyatv PR #2846](https://github.com/postlund/pyatv/pull/2846).
 
-Pairing is HomeKit-style (SRP-6a, Ed25519, X25519, ChaCha20-Poly1305), compatible with [pyatv](https://github.com/postlund/pyatv). Firewall: Apple TVs fetch the stream on TCP 8091 and send timing on UDP 7014 (`airway-firewall enable` allows both).
+If the Apple TV has **Require Password** on, Airway asks for its AirPlay password the first time, checks it with the TV, and remembers it.
+
+Pairing is HomeKit-style (SRP-6a, Ed25519, X25519, ChaCha20-Poly1305), compatible with [pyatv](https://github.com/postlund/pyatv). Tested on tvOS 27.2.1 (Apple TV 4K) and tvOS 26.6.1. Firewall: Apple TVs fetch the stream on TCP 8091 and send timing on UDP 7014 (`airway-firewall enable` allows both).
 
 ## Receiver PIN
 
