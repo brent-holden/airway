@@ -48,6 +48,8 @@ pub enum UiRequest {
     /// Show the "setup needed" window.
     ShowHelp { title: String, text: String, can_fix: bool, copy: Option<String>, recheck: bool },
     ShowAbout,
+    /// Ask for a new receiver name.
+    RenameReceiver(String),
     /// Open a file with the user's default app (via the portal in Flatpak).
     OpenFile(std::path::PathBuf),
     /// Controller finished shutting down; quit the GTK app.

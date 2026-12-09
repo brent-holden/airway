@@ -147,7 +147,11 @@ pub async fn connect(addr: SocketAddr, iface: Option<&str>) -> Result<(CastWrite
     let _ = tcp.set_nodelay(true);
     let mut b = SslConnector::builder(SslMethod::tls())?;
     b.set_verify(SslVerifyMode::NONE); // Cast devices use self-signed certs
-    b.set_cipher_list("PROFILE=SYSTEM")?; // follow the system crypto policy
+    // Follow the system crypto policy where one exists (Fedora/RHEL); other
+    // OpenSSL builds (e.g. the Flatpak runtime) don't know PROFILE=SYSTEM.
+    if b.set_cipher_list("PROFILE=SYSTEM").is_err() {
+        log::debug!("no system crypto policy; using OpenSSL defaults");
+    }
     let ssl = b.build().configure()?.verify_hostname(false).use_server_name_indication(false).into_ssl("cast")?;
     let mut stream = SslStream::new(ssl, tcp)?;
     Pin::new(&mut stream).connect().await.context("TLS handshake")?;

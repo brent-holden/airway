@@ -113,3 +113,54 @@ pub fn about(app: &gtk::Application) {
     about.set_application(Some(app));
     about.present();
 }
+
+/// Small dialog to rename the AirPlay receiver.
+pub fn rename(app: &gtk::Application, current: &str, on_save: impl Fn(String) + 'static) {
+    let window = gtk::Window::builder()
+        .application(app)
+        .title("Rename AirPlay receiver")
+        .default_width(420)
+        .resizable(false)
+        .build();
+    let vbox = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(12)
+        .margin_top(18)
+        .margin_bottom(18)
+        .margin_start(18)
+        .margin_end(18)
+        .build();
+    let hint = gtk::Label::builder()
+        .label("This is the name iPads and iPhones show under Screen Mirroring.")
+        .wrap(true)
+        .xalign(0.0)
+        .build();
+    let entry = gtk::Entry::builder().text(current).activates_default(true).max_length(50).build();
+    let buttons = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).halign(gtk::Align::End).build();
+    let cancel = gtk::Button::with_label("Cancel");
+    let save = gtk::Button::with_label("Rename");
+    save.add_css_class("suggested-action");
+    buttons.append(&cancel);
+    buttons.append(&save);
+    vbox.append(&hint);
+    vbox.append(&entry);
+    vbox.append(&buttons);
+    window.set_child(Some(&vbox));
+    window.set_default_widget(Some(&save));
+    let w = window.downgrade();
+    cancel.connect_clicked(move |_| {
+        if let Some(w) = w.upgrade() {
+            w.close();
+        }
+    });
+    let w = window.downgrade();
+    let e = entry.clone();
+    save.connect_clicked(move |_| {
+        on_save(e.text().to_string());
+        if let Some(w) = w.upgrade() {
+            w.close();
+        }
+    });
+    window.present();
+    entry.grab_focus();
+}

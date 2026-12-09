@@ -30,9 +30,8 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        let host = std::fs::read_to_string("/etc/hostname")
-            .ok()
-            .map(|h| h.trim().split('.').next().unwrap_or("").to_string())
+        let host = hostname()
+            .map(|h| h.split('.').next().unwrap_or("").to_string())
             .filter(|h| !h.is_empty() && h != "localhost")
             .unwrap_or_else(|| "Linux".into());
         Self {
@@ -66,10 +65,18 @@ impl Config {
 
     pub fn load() -> Self {
         match std::fs::read_to_string(Self::path()) {
-            Ok(s) => serde_json::from_str(&s).unwrap_or_else(|e| {
-                log::warn!("config parse error ({e}); using defaults");
-                Self::default()
-            }),
+            Ok(s) => {
+                let mut c: Self = serde_json::from_str(&s).unwrap_or_else(|e| {
+                    log::warn!("config parse error ({e}); using defaults");
+                    Self::default()
+                });
+                // Early Flatpak builds couldn't read the hostname and saved
+                // this placeholder; replace it with the real default.
+                if c.receiver_name == "Airway (Linux)" {
+                    c.receiver_name = Self::default().receiver_name;
+                }
+                c
+            }
             Err(_) => {
                 let c = Self::default();
                 c.save();
@@ -84,4 +91,32 @@ impl Config {
             log::warn!("could not save config: {e}");
         }
     }
+}
+
+/// The kernel hostname (works in a Flatpak, where /etc/hostname isn't shared).
+fn hostname() -> Option<String> {
+    let mut buf = [0u8; 256];
+    let r = unsafe { libc::gethostname(buf.as_mut_ptr() as *mut libc::c_char, buf.len()) };
+    if r != 0 {
+        return None;
+    }
+    let end = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
+    Some(String::from_utf8_lossy(&buf[..end]).trim().to_string())
+}
+
+/// Bonjour service names are limited to 63 bytes, and the AirPlay audio
+/// name adds a 13-byte "MACADDRESS@" prefix.
+pub fn clean_receiver_name(name: &str) -> Option<String> {
+    let name: String = name.trim().chars().filter(|c| !c.is_control()).collect();
+    if name.is_empty() {
+        return None;
+    }
+    let mut out = String::new();
+    for c in name.chars() {
+        if out.len() + c.len_utf8() > 50 {
+            break;
+        }
+        out.push(c);
+    }
+    Some(out)
 }

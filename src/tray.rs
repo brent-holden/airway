@@ -16,6 +16,8 @@ pub enum Command {
     ToggleAutostart,
     ToggleRestoreAudio,
     ToggleGrouping,
+    RenameReceiver,
+    SetReceiverName(String),
     FixFirewall,
     ShowHelp,
     Recheck,
@@ -211,7 +213,7 @@ impl ksni::Tray for Tray {
         let item = |(name, icon, key): (String, &'static str, String)| {
             let selected = v.targets.contains(&key);
             let (light, name) = match v.refused.get(&key) {
-                Some((why, _)) if !selected => (Light::Blocked, format!("{name} — {why}")),
+                Some(_) if !selected => (Light::Blocked, name),
                 _ if selected && key.starts_with("cast:") && !v.cast_playing.contains(&key) => (Light::Connecting, name),
                 _ if selected => (Light::On, name),
                 _ => (Light::Off, name),
@@ -268,6 +270,7 @@ impl ksni::Tray for Tray {
                 label: "Settings".into(),
                 submenu: vec![
                     check("Open mirror window fullscreen", v.fullscreen, Command::ToggleFullscreen),
+                    action("Rename receiver…", "document-edit-symbolic", Command::RenameReceiver),
                     check("Group speakers by type", v.group_destinations, Command::ToggleGrouping),
                     check("Remember audio destination", v.restore_audio, Command::ToggleRestoreAudio),
                     check("Start Airway at login", v.autostart, Command::ToggleAutostart),

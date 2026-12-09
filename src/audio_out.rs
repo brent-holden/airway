@@ -41,20 +41,20 @@ async fn raop_details() -> std::collections::HashMap<String, (std::net::IpAddr, 
     out
 }
 
-async fn run(cmd: &str, args: &[&str]) -> Result<String> {
-    let out = Command::new(cmd)
+
+/// pactl tagged as an audio manager: in a Flatpak, WirePlumber only lets
+/// "Manager" clients change the default output or move streams.
+pub async fn pactl(args: &[&str]) -> Result<String> {
+    let out = Command::new("pactl")
         .args(args)
+        .env("PULSE_PROP", "media.category=Manager")
         .output()
         .await
-        .with_context(|| format!("running {cmd}"))?;
+        .context("running pactl")?;
     if !out.status.success() {
-        bail!("{cmd} {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
+        bail!("pactl {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-}
-
-async fn pactl(args: &[&str]) -> Result<String> {
-    run("pactl", args).await
 }
 
 /// Make sure PipeWire is discovering AirPlay receivers.

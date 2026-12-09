@@ -21,6 +21,16 @@ sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.1.0
 
 Airway checks your firewall on startup. If something is blocked, the tray menu says so and offers **Fix firewall…**. Each release also has the source RPM, which you can rebuild for other Fedora versions with `rpmbuild --rebuild` or `mock --rebuild`.
 
+**Flatpak (any distro):** no RPM Fusion needed. The GNOME runtime's codec extension provides H.264 and AAC, and its Intel VA-API extension provides GPU decoding.
+
+```sh
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install --user https://github.com/brent-holden/airway/releases/download/v0.1.0/airway-0.1.0.flatpak
+flatpak run io.github.airway.Airway
+```
+
+In the sandbox Airway uses Avahi and firewalld over D-Bus. It can't change the host firewall, so when something is blocked, **Show details…** gives a one-line command to paste into a terminal (with a **Copy command** button). Build it yourself with `packaging/build-flatpak.sh`.
+
 **RPM from source:**
 
 ```sh
@@ -42,7 +52,7 @@ scripts/install.sh --uninstall
 Then launch **Airway** from the app grid. On GNOME the tray icon needs the *AppIndicator and KStatusNotifierItem Support* extension (`gnome-shell-extension-appindicator`).
 
 Build dependencies: `cargo`, `gcc`, `openssl-devel`, `gstreamer1-devel`, `gstreamer1-plugins-base-devel`, `gtk4-devel`.
-Runtime dependencies: PipeWire (with `pipewire-pulseaudio`), `avahi`, `avahi-tools`, `gstreamer1-plugin-gtk4`, an AAC decoder (`fdkaacdec` or `avdec_aac`), and **an H.264 decoder that supports the High profile**.
+Runtime dependencies: PipeWire (with `pipewire-pulseaudio` and `pactl`), `avahi`, `gstreamer1-plugin-gtk4`, an AAC decoder (`fdkaacdec` or `avdec_aac`), and **an H.264 decoder that supports the High profile**.
 
 ### H.264 decoder (required for mirroring)
 
@@ -79,14 +89,14 @@ Airway checks for the problems that most often make AirPlay and Chromecast "just
 
 Tray menu:
 
-Selected destinations get a 🟢 on the left (🟡 while a Chromecast is still connecting), and their AirPlay or Chromecast glyph on the right turns blue or teal. Speakers that refuse this computer show a ⚠️ and say why; click one to see how to fix it.
+Selected destinations get a 🟢 on the left (🟡 while a Chromecast is still connecting), and their AirPlay or Chromecast glyph on the right turns blue or teal. Speakers that refuse this computer show a ⚠️; the warning at the top of the menu and **Show details…** explain why, and clicking the speaker shows how to fix it.
 
 - **Send audio to**: tick one or more AirPlay or Chromecast destinations. If the Chromecasts you tick make up a whole speaker group from the Google Home app, Airway casts to the group, because only Google's multi-room playback keeps several Chromecasts in sync. Other combinations play independently and may drift; the menu suggests making a group. Ticking several creates a PipeWire combine-sink. *This computer* puts audio back where it was. Expect latency of about 2 s to AirPlay and 3–5 s to Chromecast; both protocols buffer by design, so this suits music better than video. If someone else starts casting to a Chromecast you're using, Airway drops it and notes why in the menu.
 - **AirPlay receiver**: off by default, so nothing listens on the network until you turn it on. ✅ means it's listening. While an iPad is mirroring, a window opens:
   - double-click or <kbd>F11</kbd> toggles fullscreen
   - <kbd>Esc</kbd> leaves fullscreen
   - closing the window disconnects the iPad
-- **Settings**: fullscreen by default, remember the audio destination across restarts, start at login.
+- **Settings**: rename the receiver, fullscreen by default, group speakers by type, remember the audio destination across restarts, start at login.
 
 CLI: `airway speakers` lists the AirPlay and Chromecast devices on the network.
 

@@ -46,13 +46,7 @@ fn bind_listener(iface: Option<&str>) -> Result<TcpListener> {
     Ok(sock.listen(64)?)
 }
 
-async fn pactl(args: &[&str]) -> Result<String> {
-    let out = tokio::process::Command::new("pactl").args(args).output().await?;
-    if !out.status.success() {
-        anyhow::bail!("pactl {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-}
+use crate::audio_out::pactl;
 
 async fn unload_null_sinks() {
     let Ok(mods) = pactl(&["list", "short", "modules"]).await else { return };

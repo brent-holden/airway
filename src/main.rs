@@ -287,6 +287,25 @@ impl Controller {
                 self.view.restore_audio = self.cfg.restore_audio;
                 self.cfg.save();
             }
+            Command::RenameReceiver => {
+                let _ = self.ui.send(UiRequest::RenameReceiver(self.cfg.receiver_name.clone())).await;
+            }
+            Command::SetReceiverName(name) => {
+                if let Some(name) = config::clean_receiver_name(&name) {
+                    if name != self.cfg.receiver_name {
+                        log::info!("renaming receiver to \"{name}\"");
+                        self.cfg.receiver_name = name.clone();
+                        self.cfg.save();
+                        self.view.receiver_name = name;
+                        if self.receiver.is_some() {
+                            // Re-advertise under the new name.
+                            self.stop_receiver();
+                            self.start_receiver().await;
+                        }
+                        self.refresh_devices().await; // our own name is filtered from AirPlay speakers
+                    }
+                }
+            }
             Command::ToggleGrouping => {
                 self.cfg.group_destinations = !self.cfg.group_destinations;
                 self.view.group_destinations = self.cfg.group_destinations;
@@ -622,6 +641,12 @@ fn main() -> Result<()> {
                         }, recheck);
                     }
                     UiRequest::ShowAbout => help_window::about(&app),
+                    UiRequest::RenameReceiver(current) => {
+                        let tx = cmd_tx.clone();
+                        help_window::rename(&app, &current, move |name| {
+                            let _ = tx.send(Command::SetReceiverName(name));
+                        });
+                    }
                     UiRequest::OpenFile(path) => {
                         let launcher = gtk::FileLauncher::new(Some(&gtk::gio::File::for_path(&path)));
                         launcher.launch(None::<&gtk::Window>, None::<&gtk::gio::Cancellable>, |r| {
