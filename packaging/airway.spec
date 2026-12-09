@@ -113,6 +113,16 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{app_id}.meta
 %post
 %firewalld_reload
 
+%preun
+# Full removal (not an upgrade): take out Airway's firewall rules while the
+# script and service definitions still exist. Never fail the removal.
+if [ $1 -eq 0 ] && [ -x %{_bindir}/airway-firewall ]; then
+    %{_bindir}/airway-firewall disable >/dev/null 2>&1 || :
+fi
+
+%postun
+%firewalld_reload
+
 %files
 %license LICENSE LICENSE.dependencies cargo-vendor.txt
 %doc README.md
@@ -131,6 +141,7 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{app_id}.meta
 - Resume when the Apple TV stalls (paused picture, no sound)
 - GNOME's sharing dialog asks what to share every time
 - Repair a start-at-login entry whose program no longer exists
+- Removing the RPM removes Airway's firewall rules
 
 * Wed Dec 09 2026 Brent Holden - 0.4.2-1
 - Apple TVs with Require Password show no PIN: pair with the AirPlay password

@@ -54,6 +54,18 @@ The sandboxed app can't change your firewall. If something is blocked, **Show de
 
 Other ways to install (from source, per-user, other Fedora versions) are under [Development](#development).
 
+### Uninstalling
+
+- **RPM:** `sudo dnf remove airway` also removes Airway's firewall rules.
+- **Flatpak:** Flatpak apps can't clean up the host firewall, so if you opened ports with the command from **Show details…**, remove them first, then the app and its data:
+
+  ```sh
+  sudo bash ~/.var/app/io.github.brent_holden.Airway/data/airway/airway-firewall disable
+  flatpak uninstall --user --delete-data io.github.brent_holden.Airway
+  ```
+
+Settings (pairings, passwords, receiver identity) for the RPM stay in `~/.config/airway` and `~/.local/share/airway`; delete those folders for a clean slate.
+
 ## Using Airway
 
 Everything happens in the tray menu.

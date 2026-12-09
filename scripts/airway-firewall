@@ -16,8 +16,19 @@ export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
 SUDO=""
 [ "$(id -u)" -eq 0 ] || SUDO="sudo"
 FWC="$SUDO firewall-cmd"
+PERM="--permanent"   # firewall-offline-cmd edits the saved config and takes no --permanent
+OFFLINE=0
 command -v firewall-cmd >/dev/null || { echo "firewalld is not installed" >&2; exit 1; }
-$FWC --state >/dev/null 2>&1 || { echo "firewalld is not running" >&2; exit 1; }
+if ! $FWC --state >/dev/null 2>&1; then
+    # "disable" must work with firewalld stopped too (it runs when the RPM
+    # is removed): saved rules naming the deleted services would otherwise
+    # stop firewalld from loading the zone next time.
+    if [ "${1:-}" = disable ] && command -v firewall-offline-cmd >/dev/null; then
+        FWC="$SUDO firewall-offline-cmd"; PERM=""; OFFLINE=1
+    else
+        echo "firewalld is not running" >&2; exit 1
+    fi
+fi
 
 # Service definitions (packaged copies live in /usr/lib/firewalld/services;
 # otherwise they're written to /etc/firewalld/services).
@@ -69,8 +80,8 @@ add() { $FWC --permanent --zone="$1" --add-rich-rule="$2" >/dev/null 2>&1 || tru
 remove_matching() {  # $1 = regex on service name
     local zone
     for zone in $($FWC --get-zones); do
-        { $FWC --permanent --zone="$zone" --list-rich-rules | grep -E "service name=\"($1)\"" || true; } |
-            while read -r r; do $FWC --permanent --zone="$zone" --remove-rich-rule="$r" >/dev/null; done
+        { $FWC $PERM --zone="$zone" --list-rich-rules | grep -E "service name=\"($1)\"" || true; } |
+            while read -r r; do $FWC $PERM --zone="$zone" --remove-rich-rule="$r" >/dev/null; done
     done
 }
 
@@ -112,7 +123,7 @@ disable() {
     remove_matching "airway|airway-speakers|airway-cast"
     $SUDO rm -f /etc/firewalld/services/airway.xml /etc/firewalld/services/airway-speakers.xml \
         /etc/firewalld/services/airway-cast.xml
-    $FWC --reload >/dev/null
+    [ "$OFFLINE" = 1 ] || $FWC --reload >/dev/null
     echo "Airway firewall rules removed."
 }
 
