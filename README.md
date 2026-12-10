@@ -16,12 +16,12 @@ Tested with Apple TVs on tvOS 26 and 27, and iOS 27.
 The Flatpak works on any distribution and brings its own video codecs, so there's nothing else to install. On Ubuntu or Debian, first run `sudo apt install flatpak`.
 
 ```sh
-flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-wget https://github.com/brent-holden/airway/releases/download/v0.8/airway-0.8.0.flatpak
-flatpak install --user airway-0.8.0.flatpak
+flatpak install --user https://brent-holden.github.io/airway/airway.flatpakref
 ```
 
-Flatpak can't install a bundle straight from a URL, so it's downloaded first. To update, do the same with the new release.
+This installs from Airway's own Flatpak repository (signed, hosted on GitHub Pages), so updates arrive with `flatpak update` and in GNOME Software. It also adds Flathub, for the GNOME runtime Airway runs on.
+
+Each release also has a single-file bundle (`airway-X.Y.Z.flatpak`) on the [releases page](https://github.com/brent-holden/airway/releases), which can be installed with `flatpak install --user <file>`, but it doesn't update itself.
 
 ### Fedora RPM
 
