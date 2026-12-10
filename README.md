@@ -68,7 +68,22 @@ Everything happens in the tray menu.
 
 **Receiver.** Turn it on, then pick **Airway** under *Screen Mirroring* on your iPad or iPhone. Its screen appears in a window: double-click or press <kbd>F11</kbd> for full screen. To require a code, set **Settings → Receiver PIN**.
 
-**Android.** With the receiver on, Airway is also a DLNA media renderer. Android apps that send to DLNA or UPnP devices, such as BubbleUPnP, Web Video Caster and LocalCast, list it under the receiver's name. They can play your phone's own videos, music and photos, and web videos. Videos open in the same window as mirroring, photos stay on screen until the app moves on, and music plays without a window. The app controls play, pause, seeking and volume; **Disconnect** in the menu stops it.
+**Android.** With the receiver on, Airway is also a DLNA media renderer: Android apps that send to DLNA or UPnP devices list it under the receiver's name. Videos open in the same window as mirroring, photos stay on screen until the app moves on, and music plays without a window. The app controls play, pause, seeking and volume; **Disconnect** in the menu stops it.
+
+To play videos, music and photos:
+
+| app | notes |
+|---|---|
+| [BubbleUPnP](https://play.google.com/store/apps/details?id=com.bubblesoft.android.bubbleupnp) | your phone's own media, plus media from DLNA servers and cloud storage; the free version has limits, a paid license removes them |
+| [Web Video Caster](https://play.google.com/store/apps/details?id=com.instantbits.cast.webvideo) | videos from web pages, opened in its built-in browser |
+| [LocalCast](https://play.google.com/store/apps/details?id=de.stefanpledl.localcast) | your phone's videos, music and photos |
+
+To mirror your phone's screen, use one of these. They record the screen and send it as a live video stream, so the picture lags a few seconds behind the phone. That's fine for showing photos or a video, but not for games. Neither has been tried with Airway yet:
+
+| app | notes |
+|---|---|
+| [YAACC](https://f-droid.org/packages/de.yaacc/) | free and open source (F-Droid); its *live streaming* sends the screen and sound to a DLNA device; Android 10 or newer |
+| [Screen Stream Mirroring](https://play.google.com/store/apps/details?id=com.mobzapp.screenstream.trial) | pick Airway under *Chromecast / UPnP / DLNA*; the free version has a time limit per session, *Pro* removes it |
 
 - Android's own *Cast* button and screen mirroring use Google Cast, which only Google-certified devices can receive, so they won't list Airway. YouTube and Netflix also only cast that way.
 - DLNA can't ask for a code, so it's off while a receiver PIN is set.
