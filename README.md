@@ -66,9 +66,9 @@ Everything happens in the tray menu.
 
 **Mirror screen to.** Pick an Apple TV, or another computer running Airway with its receiver on, then choose your screen or a window in GNOME's sharing dialog. Your desktop sound goes with it. Click it again to stop. If the other computer has a receiver PIN, Airway asks for it once.
 
-**Receiver.** Turn it on, then pick **Airway** under *Screen Mirroring* on your iPad or iPhone. Its screen appears in a window: double-click or press <kbd>F11</kbd> for full screen. To require a code, set **Settings → Receiver PIN**.
+**Receiver.** Turn it on, then pick **Airway** under *Screen Mirroring* on your iPad or iPhone. Its screen appears in a window: double-click or press <kbd>F11</kbd> for full screen. The window keeps its size, and full screen opens on the monitor you last used it on. To keep it above other windows, press <kbd>Alt</kbd>+<kbd>Space</kbd> and choose *Always on Top*. To require a code, set **Settings → Receiver PIN**.
 
-**Android.** With the receiver on, Airway is also a DLNA media renderer: Android apps that send to DLNA or UPnP devices list it under the receiver's name. Videos open in the same window as mirroring, photos stay on screen until the app moves on, and music plays without a window. The app controls play, pause, seeking and volume; **Disconnect** in the menu stops it.
+**Android.** With the receiver on, Airway is also a DLNA media renderer: Android apps that send to DLNA or UPnP devices list it under the receiver's name. Videos open in the same window as mirroring, photos stay on screen until the app moves on (the next one replaces it in the same window), and music plays without a window. The app controls play, pause, seeking and volume; **Disconnect** in the menu stops it.
 
 To play videos, music and photos:
 

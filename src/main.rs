@@ -1381,6 +1381,16 @@ fn main() -> Result<()> {
                         }
                     }
                     UiRequest::OpenMedia { owner, title, url, kind, on_end, reply } => {
+                        // The next video or photo from the same sender reuses
+                        // its window (no flicker between slideshow photos).
+                        if let Some((_, w)) = window.as_mut().filter(|(o, w)| *o == owner && w.can_reuse(kind)) {
+                            let element = w.replace_media(&title, &url, kind, on_end).unwrap_or_else(|e| {
+                                log::error!("media player: {e:#}");
+                                None
+                            });
+                            let _ = reply.send(element);
+                            continue;
+                        }
                         close(&mut window);
                         let cfg = Config::load();
                         match video::VideoWindow::open_media(&app, &title, &url, kind, cfg.fullscreen, disconnect, on_end) {

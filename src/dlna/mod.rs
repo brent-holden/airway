@@ -333,6 +333,8 @@ impl Inner {
             Err(_) => None,
         };
         let Some(element) = element else {
+            // A window reused from the previous item would still show it.
+            let _ = self.ui.try_send(UiRequest::CloseVideo { owner: Some(OWNER) });
             self.floor.release(OWNER);
             p.error = true;
             p.state = State::Stopped;
@@ -350,6 +352,15 @@ impl Inner {
         };
         let _ = self.events.send(ReceiverEvent::ClientConnected { what });
         Ok(())
+    }
+
+    /// Lets go of the current pipeline without closing the window, because
+    /// the next item is about to play in it (`start_playback` follows).
+    fn detach(p: &mut Player) {
+        p.epoch += 1;
+        if let Some(e) = p.element.take() {
+            let _ = e.set_state(gst::State::Paused);
+        }
     }
 
     /// Stops playing and closes our window. `release`: also give up the
@@ -430,9 +441,11 @@ impl Inner {
                 }
                 p.controller = from;
                 let was_playing = matches!(p.state, State::Playing | State::Transitioning);
-                if p.element.is_some() || p.state == State::Transitioning {
-                    // Keep the screen if the new URI starts playing straight away.
-                    self.stop_playback(&mut p, !was_playing);
+                if was_playing {
+                    // The new URI plays straight away, in the same window.
+                    Self::detach(&mut p);
+                } else if p.element.is_some() {
+                    self.stop_playback(&mut p, true);
                 }
                 p.current = Some(Track::new(uri, meta));
                 p.state = State::Stopped;
@@ -515,7 +528,7 @@ impl Inner {
                 if let Some(next) = p.next.take() {
                     let playing = p.element.is_some();
                     if playing {
-                        self.stop_playback(&mut p, false);
+                        Self::detach(&mut p);
                     }
                     p.current = Some(next);
                     if playing {
