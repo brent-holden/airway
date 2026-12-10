@@ -105,7 +105,7 @@ Airway checks for common problems itself and lists them at the top of the tray m
 
 | problem | what to do |
 |---|---|
-| 🛑 *Firewall blocks…* | Click **❗ Fix firewall…**. Re-run it if you move to another network. |
+| 🛑 *Firewall blocks…* | Click **❗ Fix firewall…**. The receiver's rules only cover the network they were set up on, so after you move to another one, Airway notifies you and its **Fix firewall…** button sets them up again. |
 | No speakers or TVs show up | Usually the firewall blocking Bonjour (mDNS); the top of the menu says if so, and **❗ Fix firewall…** opens it. Devices appear within 30 seconds of it opening. Otherwise, check that this computer is on the same network as your devices (not a guest Wi-Fi). |
 | ⚠️ *The firewall (ufw) may block Airway* (Ubuntu) | Airway can't read ufw's rules. If you've turned ufw on, click **❗ Fix firewall…**. The warning clears once a TV or Chromecast has streamed from your computer. |
 | An Apple device says *403 Forbidden* | Apple devices on version 27 only accept paired senders. Apple TVs work once paired (click them); HomePods and Macs on 27 aren't supported yet. On older versions, set *Allow Access* to *Anyone on the Same Network*. |

@@ -163,6 +163,12 @@ struct Controller {
     notifier: Option<desktop::Notifier>,
     /// The "… is playing on this computer" notification.
     client_note: u32,
+    /// The "firewall blocks Airway" notification (0: none showing).
+    fw_note: u32,
+    /// The network (interface/gateway) last seen, to notice moves.
+    network: Option<String>,
+    /// The network changed since Airway started.
+    network_changed: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -966,6 +972,24 @@ impl Controller {
             audio_out::rediscover(self.view.devices.is_empty()).await;
         }
         self.fw_was_blocked = fw_blocked;
+        // Newly blocked (moved to another network, or the rules were
+        // removed): say so outside the menu too, once, with the fix.
+        let hard_blocked = issues.iter().any(|i| i.fix == diagnose::Fix::Firewall);
+        if hard_blocked && self.fw_note == 0 {
+            if let Some(n) = &self.notifier {
+                let what = issues.iter().find(|i| i.fix == diagnose::Fix::Firewall).map(|i| i.title.clone()).unwrap_or_default();
+                let body = if self.network_changed {
+                    format!("{what}. This is a different network from the one the firewall was set up for.")
+                } else {
+                    format!("{what}.")
+                };
+                self.fw_note = n.notify("The firewall blocks Airway", &body, &[("fix-firewall", "Fix firewall…")], 0).await;
+            }
+        } else if !hard_blocked && self.fw_note != 0 {
+            if let Some(n) = &self.notifier {
+                n.close(std::mem::take(&mut self.fw_note)).await;
+            }
+        }
         // Nothing found after giving discovery time: say why it might be
         // (unless the firewall's mDNS block is already reported).
         let avahi = diagnose::avahi_running().await;
@@ -1140,6 +1164,13 @@ impl Controller {
                     r.disconnect_client();
                 }
             }
+            "fix-firewall" => {
+                self.fw_note = 0;
+                // The RPM/.deb fix it after a password prompt; the Flatpak
+                // shows the command to run.
+                let cmd = if diagnose::can_autofix() { Command::FixFirewall } else { Command::ShowHelp };
+                Box::pin(self.command(cmd)).await;
+            }
             _ => {}
         }
     }
@@ -1186,6 +1217,9 @@ async fn controller(
         mpris: None,
         notifier: None,
         client_note: 0,
+        fw_note: 0,
+        network: None,
+        network_changed: false,
     };
     let (media_tx, mut media_rx) = mpsc::unbounded_channel();
     match desktop::Mpris::start(media_tx).await {
@@ -1295,6 +1329,21 @@ async fn controller(
                 }
             }
             _ = tick.tick() => {
+                // Moved to another network: the firewall rules (LAN-only)
+                // and discovery need a fresh look straight away.
+                let net = c.network_key().await;
+                if net != c.network {
+                    if c.network.is_some() {
+                        log::info!("network changed: {} -> {}", c.network.as_deref().unwrap_or("none"), net.as_deref().unwrap_or("none"));
+                        c.network_changed = true;
+                        if let Some(n) = &c.notifier {
+                            n.close(std::mem::take(&mut c.fw_note)).await;
+                        }
+                        audio_out::rediscover(false).await;
+                        c.refresh_issues().await;
+                    }
+                    c.network = net;
+                }
                 c.refresh_devices().await;
                 ticks += 1;
                 if ticks % 30 == 0 {
