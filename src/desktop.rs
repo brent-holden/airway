@@ -292,9 +292,21 @@ impl Notifier {
     /// Shows a notification (replacing `replaces` if non-zero); `actions` are
     /// (key, button label). Returns its id, 0 if it couldn't be shown.
     pub async fn notify(&self, summary: &str, body: &str, actions: &[(&str, &str)], replaces: u32) -> u32 {
+        self.show(summary, body, actions, replaces, false).await
+    }
+
+    /// A question that stays on screen until answered (critical urgency).
+    pub async fn ask(&self, summary: &str, body: &str, actions: &[(&str, &str)]) -> u32 {
+        self.show(summary, body, actions, 0, true).await
+    }
+
+    async fn show(&self, summary: &str, body: &str, actions: &[(&str, &str)], replaces: u32, urgent: bool) -> u32 {
         let flat: Vec<&str> = actions.iter().flat_map(|(k, l)| [*k, *l]).collect();
         let mut hints = HashMap::new();
         hints.insert("desktop-entry", Value::from("io.github.brent_holden.Airway"));
+        if urgent {
+            hints.insert("urgency", Value::from(2u8));
+        }
         match self
             .proxy
             .notify("Airway", replaces, "io.github.brent_holden.Airway", summary, body, &flat, hints, -1)

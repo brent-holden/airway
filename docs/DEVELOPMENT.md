@@ -53,7 +53,9 @@ Building, packaging, how Airway works inside, and how to test it. For using Airw
 
 Video is rendered with `gtk4paintablesink` (GL when available) in a GTK4 window.
 
-**DLNA renderer** (`src/dlna/`), for Android apps. It starts and stops with the receiver, except while a receiver PIN is set, since DLNA has no authentication.
+**Allow this device** (`src/receiver/access.rs`). A device that didn't enter the receiver PIN is checked against the allowed lists before it may play: AirPlay at `SETUP` (keyed by the plist's `deviceID`), another Airway at `POST /play`, and a DLNA controller at `SetAVTransportURI`/`Play` (keyed by MAC address from `/proc/net/arp`, else IP address). An unknown device sends the controller a `Prompt`. The controller shows a critical-urgency notification with Deny / Allow / Always allow, or the `allow_device` dialog if notifications don't work. The request waits up to 30 s for the answer; a Deny is remembered for a minute.
+
+**DLNA renderer** (`src/dlna/`), for Android apps. It starts and stops with the receiver. DLNA has no authentication of its own, so DLNA controllers always need the user's OK, even when a receiver PIN is set.
 
 | file | role |
 |---|---|

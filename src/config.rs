@@ -28,6 +28,8 @@ pub struct Config {
     pub group_destinations: bool,
     /// PIN iPads/iPhones must enter to use the receiver (None = no PIN).
     pub receiver_pin: Option<String>,
+    /// Ask on this computer before a new device plays on the receiver.
+    pub receiver_ask: bool,
     /// Network (interface/gateway) where a TV or Chromecast has streamed
     /// from this computer: the firewall evidently lets them in there.
     pub firewall_verified: Option<String>,
@@ -52,6 +54,7 @@ impl Default for Config {
             local_sink: None,
             group_destinations: false,
             receiver_pin: None,
+            receiver_ask: true,
             firewall_verified: None,
         }
     }

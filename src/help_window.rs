@@ -315,7 +315,7 @@ pub fn receiver_pin(app: &gtk::Application, current: Option<&str>, on_save: impl
     row.append(&lbl);
     row.append(&switch);
     let hint = gtk::Label::builder()
-        .label("iPads and iPhones will ask for this PIN when you pick this computer under Screen Mirroring. They remember it, so it's usually asked once. Android apps (DLNA) can't be asked for a PIN, so they can't play here while it's on.")
+        .label("iPads and iPhones will ask for this PIN when you pick this computer under Screen Mirroring. They remember it, so it's usually asked once. Android apps can't enter a PIN, so Airway asks you on this computer before a new one plays here.")
         .wrap(true)
         .xalign(0.0)
         .build();
@@ -373,5 +373,73 @@ pub fn receiver_pin(app: &gtk::Application, current: Option<&str>, on_save: impl
             w.close();
         }
     });
+    window.present();
+}
+
+/// "Allow this device?" when notifications aren't available. `on_decide`
+/// gets Some(always) for Allow / Always allow, None for Deny (also when the
+/// window is closed or the sender gives up waiting).
+pub fn allow_device(app: &gtk::Application, name: &str, detail: &str, on_decide: impl Fn(Option<bool>) + 'static) {
+    let window = gtk::Window::builder()
+        .application(app)
+        .title("Allow this device?")
+        .default_width(420)
+        .resizable(false)
+        .build();
+    let vbox = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(12)
+        .margin_top(18)
+        .margin_bottom(18)
+        .margin_start(18)
+        .margin_end(18)
+        .build();
+    let title = gtk::Label::builder().label(format!("{name} wants to play on this computer")).wrap(true).xalign(0.0).build();
+    title.add_css_class("title-4");
+    let hint = gtk::Label::builder().label(detail).wrap(true).xalign(0.0).build();
+    hint.add_css_class("dim-label");
+    let buttons = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).halign(gtk::Align::End).build();
+    let deny = gtk::Button::with_label("Deny");
+    let once = gtk::Button::with_label("Allow");
+    let always = gtk::Button::with_label("Always allow");
+    always.add_css_class("suggested-action");
+    for b in [&deny, &once, &always] {
+        buttons.append(b);
+    }
+    vbox.append(&title);
+    vbox.append(&hint);
+    vbox.append(&buttons);
+    window.set_child(Some(&vbox));
+    let decide = std::rc::Rc::new(std::cell::RefCell::new(Some(Box::new(on_decide) as Box<dyn Fn(Option<bool>)>)));
+    let answer = {
+        let decide = decide.clone();
+        let w = window.downgrade();
+        move |d: Option<bool>| {
+            let f = decide.borrow_mut().take();
+            if let Some(f) = f {
+                f(d);
+                if let Some(w) = w.upgrade() {
+                    w.close();
+                }
+            }
+        }
+    };
+    let a = answer.clone();
+    deny.connect_clicked(move |_| a(None));
+    let a = answer.clone();
+    once.connect_clicked(move |_| a(Some(false)));
+    let a = answer.clone();
+    always.connect_clicked(move |_| a(Some(true)));
+    let d = decide.clone();
+    window.connect_close_request(move |_| {
+        let f = d.borrow_mut().take();
+        if let Some(f) = f {
+            f(None);
+        }
+        gtk::glib::Propagation::Proceed
+    });
+    // The sender stops waiting after this; so does the question.
+    let a = answer;
+    gtk::glib::timeout_add_seconds_local_once(crate::receiver::access::ASK_TIMEOUT.as_secs() as u32, move || a(None));
     window.present();
 }

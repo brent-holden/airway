@@ -16,6 +16,7 @@ pub mod xml;
 
 use crate::config::data_dir;
 use crate::receiver::rtsp::{Request, read_request};
+use crate::receiver::access::{self, Access};
 use crate::receiver::{Floor, ReceiverEvent, UiRequest};
 use crate::video::MediaKind;
 use anyhow::{Context, Result};
@@ -135,6 +136,7 @@ struct Inner {
     name: String,
     uuid: String,
     floor: Arc<Floor>,
+    access: Arc<Access>,
     events: mpsc::UnboundedSender<ReceiverEvent>,
     ui: async_channel::Sender<UiRequest>,
     player: tokio::sync::Mutex<Player>,
@@ -452,7 +454,15 @@ impl Inner {
 
     // ------------------------------------------------------------ SOAP
 
-    async fn soap(self: &Arc<Self>, svc: Svc, action: &str, body: &str, from: String) -> Result<Out, Fault> {
+    async fn soap(self: &Arc<Self>, svc: Svc, action: &str, body: &str, from: String, peer: IpAddr) -> Result<Out, Fault> {
+        // Starting playback needs the user's OK the first time (before the
+        // player is locked: the question can take a while).
+        if svc == Svc::AvTransport && matches!(action, "SetAVTransportURI" | "SetNextAVTransportURI" | "Play") {
+            let detail = format!("a DLNA app at {}", peer.to_canonical());
+            if !self.access.admit(&access::device_key(peer), &from, &detail).await {
+                return Err((606, "Action not authorized"));
+            }
+        }
         if svc != Svc::Connection {
             // Every AVTransport/RenderingControl action has InstanceID 0.
             if let Some(id) = xml::element(body, "InstanceID") {
@@ -879,7 +889,7 @@ impl Inner {
                 if !action.starts_with("Get") {
                     log::debug!("DLNA: {action} from {from}");
                 }
-                match self.soap(svc, &action, &body, from).await {
+                match self.soap(svc, &action, &body, from, peer.ip()).await {
                     Ok(out) => (200, "OK", xml_type(), xml::soap_response(svc.urn(), &action, &out).into_bytes()),
                     Err((code, desc)) => {
                         log::info!("DLNA: {action} failed: {code} {desc}");
@@ -972,6 +982,7 @@ impl Renderer {
     pub async fn start(
         name: &str,
         floor: Arc<Floor>,
+        access: Arc<Access>,
         events: mpsc::UnboundedSender<ReceiverEvent>,
         ui: async_channel::Sender<UiRequest>,
     ) -> Result<Self> {
@@ -985,6 +996,7 @@ impl Renderer {
             name: name.to_string(),
             uuid,
             floor,
+            access,
             events,
             ui,
             player: tokio::sync::Mutex::new(Player {

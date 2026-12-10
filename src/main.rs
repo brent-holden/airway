@@ -165,6 +165,10 @@ struct Controller {
     client_note: u32,
     /// The "firewall blocks Airway" notification (0: none showing).
     fw_note: u32,
+    /// "Allow this device?" questions from the receiver.
+    prompts_tx: mpsc::UnboundedSender<receiver::access::Prompt>,
+    /// Questions waiting on a notification button: id -> answer, asked at.
+    asking: std::collections::HashMap<u32, (tokio::sync::oneshot::Sender<receiver::access::Decision>, std::time::Instant)>,
     /// The network (interface/gateway) last seen, to notice moves.
     network: Option<String>,
     /// The network changed since Airway started.
@@ -194,7 +198,7 @@ const MIRROR_CONFIRM: std::time::Duration = std::time::Duration::from_secs(15);
 impl Controller {
     async fn start_receiver(&mut self) {
         self.view.receiver_error = None;
-        match Receiver::start(ReceiverSettings::from(&self.cfg), self.events_tx.clone(), self.ui.clone()).await {
+        match Receiver::start(ReceiverSettings::from(&self.cfg), self.events_tx.clone(), self.ui.clone(), self.prompts_tx.clone()).await {
             Ok(r) => {
                 self.receiver = Some(r);
                 self.view.receiver_on = true;
@@ -476,6 +480,23 @@ impl Controller {
                 self.cfg.fullscreen = !self.cfg.fullscreen;
                 self.view.fullscreen = self.cfg.fullscreen;
                 self.cfg.save();
+            }
+            Command::ToggleAsk => {
+                self.cfg.receiver_ask = !self.cfg.receiver_ask;
+                self.view.receiver_ask = self.cfg.receiver_ask;
+                self.cfg.save();
+                if self.receiver.is_some() {
+                    self.stop_receiver();
+                    self.start_receiver().await;
+                }
+            }
+            Command::ForgetDevices => {
+                receiver::access::forget_saved();
+                log::info!("forgot every always-allowed device");
+                if self.receiver.is_some() {
+                    self.stop_receiver();
+                    self.start_receiver().await;
+                }
             }
             Command::ToggleRestoreAudio => {
                 self.cfg.restore_audio = !self.cfg.restore_audio;
@@ -1156,8 +1177,33 @@ impl Controller {
         }
     }
 
+    /// "Allow this device?": a notification with buttons that stays up,
+    /// else a dialog.
+    async fn ask_allow(&mut self, p: receiver::access::Prompt) {
+        let summary = format!("{} wants to play on this computer", p.name);
+        let id = match &self.notifier {
+            Some(n) => n.ask(&summary, &p.detail, &[("deny", "Deny"), ("allow", "Allow"), ("always", "Always allow")]).await,
+            None => 0,
+        };
+        if id != 0 {
+            self.asking.insert(id, (p.reply, std::time::Instant::now()));
+        } else {
+            let _ = self.ui.send(UiRequest::AskAllow { name: p.name, detail: p.detail, reply: p.reply }).await;
+        }
+    }
+
     /// A button in one of our notifications was clicked.
     async fn notification_action(&mut self, id: u32, key: &str) {
+        use receiver::access::Decision;
+        if let Some((reply, _)) = self.asking.remove(&id) {
+            let d = match key {
+                "allow" | "default" => Decision::AllowOnce,
+                "always" => Decision::AlwaysAllow,
+                _ => Decision::Deny,
+            };
+            let _ = reply.send(d);
+            return;
+        }
         match key {
             "disconnect" if id == self.client_note => {
                 if let Some(r) = &self.receiver {
@@ -1183,6 +1229,7 @@ async fn controller(
 ) {
     let cfg = Config::load();
     let (events_tx, mut events_rx) = mpsc::unbounded_channel();
+    let (prompts_tx, mut prompts_rx) = mpsc::unbounded_channel();
     let (cast_tx, mut cast_rx) = mpsc::unbounded_channel();
     migrate_autostart();
     let mut c = Controller {
@@ -1193,6 +1240,7 @@ async fn controller(
             receiver_name: cfg.receiver_name.clone(),
             fullscreen: cfg.fullscreen,
             restore_audio: cfg.restore_audio,
+            receiver_ask: cfg.receiver_ask,
             group_destinations: cfg.group_destinations,
             receiver_pin_on: cfg.receiver_pin.is_some(),
             autostart: autostart_path().exists(),
@@ -1218,6 +1266,8 @@ async fn controller(
         notifier: None,
         client_note: 0,
         fw_note: 0,
+        prompts_tx,
+        asking: Default::default(),
         network: None,
         network_changed: false,
     };
@@ -1313,6 +1363,7 @@ async fn controller(
                 }
             }
             Some((id, key)) = note_rx.recv() => c.notification_action(id, &key).await,
+            Some(p) = prompts_rx.recv() => c.ask_allow(p).await,
             Some(ev) = cast_rx.recv() => c.cast_event(ev).await,
             Some(d) = casts_rx.recv() => c.view.casts = d,
             _ = mirror_tick.tick(), if c.mirror.is_some() => {
@@ -1345,6 +1396,14 @@ async fn controller(
                     c.network = net;
                 }
                 c.refresh_devices().await;
+                // Questions nobody answered in time: the sender gave up.
+                let expired: Vec<u32> = c.asking.iter().filter(|(_, (_, t))| t.elapsed() > receiver::access::ASK_TIMEOUT).map(|(id, _)| *id).collect();
+                for id in expired {
+                    c.asking.remove(&id);
+                    if let Some(n) = &c.notifier {
+                        n.close(id).await;
+                    }
+                }
                 ticks += 1;
                 if ticks % 30 == 0 {
                     c.probe_airplay().await; // every 5 min (also refreshes issues)
@@ -1562,6 +1621,19 @@ fn main() -> Result<()> {
                         let tx = cmd_tx.clone();
                         help_window::rename(&app, &current, move |name| {
                             let _ = tx.send(Command::SetReceiverName(name));
+                        });
+                    }
+                    UiRequest::AskAllow { name, detail, reply } => {
+                        let reply = std::cell::RefCell::new(Some(reply));
+                        help_window::allow_device(&app, &name, &detail, move |d| {
+                            use receiver::access::Decision;
+                            if let Some(r) = reply.borrow_mut().take() {
+                                let _ = r.send(match d {
+                                    Some(true) => Decision::AlwaysAllow,
+                                    Some(false) => Decision::AllowOnce,
+                                    None => Decision::Deny,
+                                });
+                            }
                         });
                     }
                     UiRequest::Quit => break,

@@ -122,6 +122,8 @@ struct Session {
     pin_srp: Option<super::pin_pairing::PinPairing>,
     /// Playing a stream URL from `POST /play` (another Airway mirroring).
     url_play: bool,
+    /// The user allowed this device ("Allow this device?").
+    admitted: bool,
 }
 
 impl Session {
@@ -295,6 +297,17 @@ impl Session {
             return Ok(Response::status(400, "Bad Request"));
         }
         let name = req.header("x-apple-device-name").map(str::to_string).unwrap_or_else(|| self.peer.ip().to_canonical().to_string());
+        if !self.authenticated && !self.admitted {
+            let key = match req.header("x-apple-device-id") {
+                Some(id) => format!("airplay:{}", id.to_ascii_lowercase()),
+                None => super::access::device_key(self.peer.ip()),
+            };
+            let detail = format!("a computer at {}", self.peer.ip().to_canonical());
+            if !self.shared.access.admit(&key, &name, &detail).await {
+                return Ok(Response::status(403, "Forbidden"));
+            }
+            self.admitted = true;
+        }
         self.stop_mirror();
         self.stop_url();
         let (tx, rx) = oneshot::channel();
@@ -488,6 +501,20 @@ impl Session {
             let name = root.get("name").and_then(Value::as_string).unwrap_or("iPad").to_string();
             let model = root.get("model").and_then(Value::as_string).unwrap_or("?");
             log::info!("client \"{name}\" ({model}) at {}", self.peer.ip().to_canonical());
+            // Devices that didn't enter the receiver PIN need the user's OK
+            // the first time.
+            if !self.authenticated && !self.admitted {
+                let key = root
+                    .get("deviceID")
+                    .and_then(Value::as_string)
+                    .map(|d| format!("airplay:{}", d.to_ascii_lowercase()))
+                    .unwrap_or_else(|| super::access::device_key(self.peer.ip()));
+                let detail = format!("{model} at {}", self.peer.ip().to_canonical());
+                if !self.shared.access.admit(&key, &name, &detail).await {
+                    return Ok(Response::status(403, "Forbidden"));
+                }
+                self.admitted = true;
+            }
             if eiv.len() != 16 {
                 bail!("eiv must be 16 bytes");
             }
@@ -682,6 +709,7 @@ pub async fn serve(shared: Arc<Shared>, sock: TcpStream, peer: SocketAddr, id: u
         authenticated: false,
         pin_srp: None,
         url_play: false,
+        admitted: false,
     };
     loop {
         let kill = async {
