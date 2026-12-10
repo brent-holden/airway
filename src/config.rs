@@ -30,6 +30,9 @@ pub struct Config {
     pub receiver_pin: Option<String>,
     /// Ask on this computer before a new device plays on the receiver.
     pub receiver_ask: bool,
+    /// Stream to every AirPlay speaker with AirPlay 2 (lower delay;
+    /// experimental), not just those that refuse the older AirPlay.
+    pub airplay2_speakers: bool,
     /// Network (interface/gateway) where a TV or Chromecast has streamed
     /// from this computer: the firewall evidently lets them in there.
     pub firewall_verified: Option<String>,
@@ -55,6 +58,7 @@ impl Default for Config {
             group_destinations: false,
             receiver_pin: None,
             receiver_ask: true,
+            airplay2_speakers: false,
             firewall_verified: None,
         }
     }

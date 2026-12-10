@@ -28,6 +28,7 @@ pub mod tag {
     pub const ERROR: u8 = 0x07;
     pub const BACKOFF: u8 = 0x08;
     pub const SIGNATURE: u8 = 0x0a;
+    pub const FLAGS: u8 = 0x13;
 }
 
 /// Encodes TLV8, splitting values longer than 255 bytes into fragments.
@@ -313,6 +314,25 @@ impl PairSetup {
         tlv_write(&[(tag::METHOD, &[0]), (tag::SEQ_NO, &[1])])
     }
 
+    /// M1 for transient pairing (flag 0x10): no PIN on screen and nothing
+    /// saved; HomePods, Macs and AirPlay 2 speakers accept it with the
+    /// fixed code 3939 when their access setting allows this network.
+    pub fn m1_transient() -> Vec<u8> {
+        tlv_write(&[(tag::METHOD, &[0]), (tag::SEQ_NO, &[1]), (tag::FLAGS, &[0x10])])
+    }
+
+    /// Checks M4 of a transient pairing; the SRP session key is then the
+    /// shared secret for the encrypted channels.
+    pub fn transient_secret(&self, m4: &[u8], srp: &SrpProof) -> Result<Vec<u8>> {
+        let t = tlv_read(m4);
+        tlv_error(&t)?;
+        let m2 = t.get(&tag::PROOF).context("pairing: no proof from device")?;
+        if !srp.server_proof_ok(m2) {
+            bail!("the device's pairing proof didn't match");
+        }
+        Ok(srp.key.clone())
+    }
+
     /// M3 for the PIN; returns (M3 body, SRP state for M5).
     pub fn m3(&self, pin: &str) -> Result<(Vec<u8>, SrpProof)> {
         let srp = SrpClient::new(&self.signing_secret);
@@ -413,6 +433,13 @@ impl PairVerify {
         Ok(tlv_write(&[(tag::SEQ_NO, &[3]), (tag::ENCRYPTED_DATA, &out)]))
     }
 
+    /// Keys from a transient pairing's shared secret (no Pair-Verify).
+    pub fn transient(shared: Vec<u8>) -> Result<Self> {
+        let mut pv = Self::new()?;
+        pv.shared = Some(shared);
+        Ok(pv)
+    }
+
     /// (write key, read key) for a channel salt/info pair.
     pub fn keys(&self, salt: &str, write_info: &str, read_info: &str) -> Option<([u8; 32], [u8; 32])> {
         let s = self.shared.as_ref()?;
@@ -471,6 +498,17 @@ impl Framer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transient_m1_and_keys() {
+        // Method 0 (pair-setup), state 1, flags 0x10 (transient).
+        assert_eq!(PairSetup::m1_transient(), vec![0x00, 1, 0, 0x06, 1, 1, 0x13, 1, 0x10]);
+        // The control channel keys come from the shared secret like Pair-Verify's.
+        let pv = PairVerify::transient(vec![7u8; 64]).unwrap();
+        let (w, r) = pv.keys("Control-Salt", "Control-Write-Encryption-Key", "Control-Read-Encryption-Key").unwrap();
+        assert_eq!(w, hkdf("Control-Salt", "Control-Write-Encryption-Key", &[7u8; 64]));
+        assert_ne!(w, r);
+    }
 
     #[test]
     fn tlv_fragments_roundtrip() {

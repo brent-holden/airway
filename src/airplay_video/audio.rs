@@ -55,7 +55,7 @@ impl Ap2Sink {
     pub async fn start(
         addr: SocketAddr,
         iface: Option<&str>,
-        cred: &Credentials,
+        cred: Option<&Credentials>,
         id: &str,
         label: &str,
         sender_name: &str,

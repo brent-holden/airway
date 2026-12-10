@@ -165,6 +165,9 @@ struct Controller {
     client_note: u32,
     /// The "firewall blocks Airway" notification (0: none showing).
     fw_note: u32,
+    /// AirPlay speakers that refuse the older AirPlay (403) and are streamed
+    /// with AirPlay 2.
+    ap2_speakers: std::collections::HashSet<String>,
     /// "Allow this device?" questions from the receiver.
     prompts_tx: mpsc::UnboundedSender<receiver::access::Prompt>,
     /// Questions waiting on a notification button: id -> answer, asked at.
@@ -459,7 +462,13 @@ impl Controller {
                                 }
                                 return true;
                             }
-                            match raop_probe::advice(&dev.label, &dev.model, &access) {
+                            // Version-27 HomePods and Macs refuse the older
+                            // AirPlay but take AirPlay 2: stream that way.
+                            let ap2 = access == raop_probe::Access::Forbidden && !airplay_video::is_url_receiver(&dev);
+                            if ap2 {
+                                self.ap2_speakers.insert(node.clone());
+                            }
+                            match if ap2 { None } else { raop_probe::advice(&dev.label, &dev.model, &access) } {
                                 Some(adv) => {
                                     log::warn!("{}: {access:?}", dev.label);
                                     let why = raop_probe::short_reason(&access).to_string();
@@ -549,6 +558,23 @@ impl Controller {
                 self.cfg.fullscreen = !self.cfg.fullscreen;
                 self.view.fullscreen = self.cfg.fullscreen;
                 self.cfg.save();
+            }
+            Command::ToggleAirPlay2 => {
+                self.cfg.airplay2_speakers = !self.cfg.airplay2_speakers;
+                self.view.airplay2_speakers = self.cfg.airplay2_speakers;
+                self.cfg.save();
+                // Re-route current AirPlay speakers the new way.
+                let t = self.view.targets.clone();
+                if t.iter().any(|n| !n.starts_with("cast:")) {
+                    let keep: Vec<String> = self.ap2.keys().filter(|n| self.is_paired_tv(n)).cloned().collect();
+                    let gone: Vec<String> = self.ap2.keys().filter(|n| !keep.contains(n)).cloned().collect();
+                    for n in gone {
+                        if let Some(s) = self.ap2.remove(&n) {
+                            s.stop().await;
+                        }
+                    }
+                    self.set_targets(t).await;
+                }
             }
             Command::ToggleAsk => {
                 self.cfg.receiver_ask = !self.cfg.receiver_ask;
@@ -969,6 +995,41 @@ impl Controller {
             .is_some_and(|id| self.pairings.get(&id).is_some())
     }
 
+    /// Speakers streamed with AirPlay 2 (transient pairing) rather than
+    /// PipeWire's older AirPlay: those that refuse the older one (HomePods
+    /// and Macs on version 27), and every AirPlay speaker with the
+    /// low-latency setting on.
+    fn wants_airplay2(&self, node: &str) -> bool {
+        let Some(dev) = self.view.devices.iter().find(|d| d.node == node) else { return false };
+        if airplay_video::is_video_device(dev) || airplay_video::is_url_receiver(dev) {
+            return false;
+        }
+        self.ap2_speakers.contains(node) || self.cfg.airplay2_speakers
+    }
+
+    async fn start_airplay2_speaker(&mut self, node: &str) -> Result<airplay_video::audio::Ap2Sink> {
+        let dev = self.view.devices.iter().find(|d| d.node == node).cloned().ok_or_else(|| anyhow::anyhow!("speaker not found"))?;
+        let ip = dev.ip.ok_or_else(|| anyhow::anyhow!("no address for {}", dev.label))?;
+        let id = airplay_video::device_id(&dev).unwrap_or_else(|| node.trim_start_matches("raop_sink.").replace(|c: char| !c.is_ascii_alphanumeric(), ""));
+        let iface = airway::net::route_iface(ip)
+            .filter(|i| !i.starts_with("tailscale") && !i.starts_with("wg") && !i.starts_with("tun"))
+            .or(airway::net::default_route().map(|(i, _)| i));
+        let pw = self.saved_password(&dev);
+        log::info!("streaming to {} with AirPlay 2", dev.label);
+        let sink = airplay_video::audio::Ap2Sink::start(
+            std::net::SocketAddr::new(ip, dev.port),
+            iface.as_deref(),
+            None,
+            &id,
+            &dev.label,
+            &self.cfg.receiver_name,
+            pw.as_deref(),
+        )
+        .await?;
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        Ok(sink)
+    }
+
     fn saved_password(&self, dev: &audio_out::AirPlaySink) -> Option<String> {
         let name = raop_password::raop_name(dev.args.as_ref()?)?;
         self.passwords.get(&name).map(str::to_string)
@@ -997,7 +1058,7 @@ impl Controller {
                 let (dev, addr, iface, id) = self.tv(node)?;
                 let cred = self.pairings.get(&id).cloned().unwrap();
                 let pw = self.saved_password(&dev);
-                let sink = match airplay_video::audio::Ap2Sink::start(addr, iface.as_deref(), &cred, &id, &dev.label, &self.cfg.receiver_name, pw.as_deref()).await {
+                let sink = match airplay_video::audio::Ap2Sink::start(addr, iface.as_deref(), Some(&cred), &id, &dev.label, &self.cfg.receiver_name, pw.as_deref()).await {
                     Ok(s) => s,
                     Err(e) => {
                         // Skip just this TV (its plain RAOP sink would be refused
@@ -1017,6 +1078,22 @@ impl Controller {
                 out.push(sink.sink.clone());
                 self.ap2.insert(node.clone(), sink);
                 continue;
+            }
+            if self.wants_airplay2(node) {
+                match self.start_airplay2_speaker(node).await {
+                    Ok(sink) => {
+                        out.push(sink.sink.clone());
+                        self.ap2.insert(node.clone(), sink);
+                        continue;
+                    }
+                    Err(e) if self.ap2_speakers.contains(node) => {
+                        // It refuses the older AirPlay too: nothing to fall back to.
+                        let label = self.view.devices.iter().find(|d| &d.node == node).map(|d| d.label.clone()).unwrap_or_default();
+                        failed.push((node.clone(), format!("{label}: {e:#}")));
+                        continue;
+                    }
+                    Err(e) => log::info!("AirPlay 2 to {node} failed ({e:#}); using the older AirPlay"),
+                }
             }
             if !self.needs_password.contains(node) {
                 out.push(node.clone());
@@ -1177,15 +1254,21 @@ impl Controller {
                     a,
                     raop_probe::Access::NeedsPassword | raop_probe::Access::WrongPassword | raop_probe::Access::OkWithPassword
                 );
-                (d.node.clone(), entry, matches!(a, raop_probe::Access::Unreachable(_)), protected)
+                (d.node.clone(), entry, matches!(a, raop_probe::Access::Unreachable(_)), protected, a == raop_probe::Access::Forbidden)
             }))
         });
         let handles: Vec<_> = checks.collect();
         let mut refused = std::collections::HashMap::new();
         for h in handles {
-            if let Ok((node, advice, unreachable, protected)) = h.await {
+            if let Ok((node, advice, unreachable, protected, forbidden)) = h.await {
                 if protected {
                     self.needs_password.insert(node.clone());
+                }
+                // Refusing the older AirPlay (version-27 HomePods and Macs):
+                // they're streamed with AirPlay 2 instead, so no warning.
+                if forbidden {
+                    self.ap2_speakers.insert(node);
+                    continue;
                 }
                 // Unreachable speakers are usually just asleep; don't nag.
                 if let (Some(a), false) = (advice, unreachable) {
@@ -1314,6 +1397,7 @@ async fn controller(
             fullscreen: cfg.fullscreen,
             restore_audio: cfg.restore_audio,
             receiver_ask: cfg.receiver_ask,
+            airplay2_speakers: cfg.airplay2_speakers,
             group_destinations: cfg.group_destinations,
             receiver_pin_on: cfg.receiver_pin.is_some(),
             autostart: autostart_path().exists(),
@@ -1340,6 +1424,7 @@ async fn controller(
         client_note: 0,
         fw_note: 0,
         prompts_tx,
+        ap2_speakers: Default::default(),
         asking: Default::default(),
         ui_view: Default::default(),
         network: None,

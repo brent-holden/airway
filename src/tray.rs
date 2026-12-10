@@ -17,6 +17,8 @@ pub enum Command {
     ToggleRestoreAudio,
     /// "Ask before new devices play here".
     ToggleAsk,
+    /// "Low-latency AirPlay 2 to speakers".
+    ToggleAirPlay2,
     ForgetDevices,
     /// Volume (0.0-1.0) of a destination we're sending to.
     SetVolume(String, f64),
@@ -56,6 +58,7 @@ pub struct View {
     pub autostart: bool,
     pub restore_audio: bool,
     pub receiver_ask: bool,
+    pub airplay2_speakers: bool,
     /// Destination key -> volume (0.0-1.0), for destinations being sent to.
     pub volumes: std::collections::HashMap<String, f64>,
     pub group_destinations: bool,
@@ -396,6 +399,7 @@ impl ksni::Tray for Tray {
                     ),
                     check("Ask before new devices play here", v.receiver_ask, Command::ToggleAsk),
                     action("Forget allowed devices", "edit-clear-symbolic", Command::ForgetDevices),
+                    check("Low-latency AirPlay 2 to speakers (experimental)", v.airplay2_speakers, Command::ToggleAirPlay2),
                     check("Group devices by type", v.group_destinations, Command::ToggleGrouping),
                     check("Remember audio destination", v.restore_audio, Command::ToggleRestoreAudio),
                     check("Start Airway at login", v.autostart, Command::ToggleAutostart),

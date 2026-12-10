@@ -15,6 +15,8 @@ use tokio::net::{TcpStream, UdpSocket};
 use tokio::task::JoinHandle;
 
 const HKP_HEADERS: &str = "User-Agent: AirPlay/320.20\r\nConnection: keep-alive\r\nX-Apple-HKP: 3\r\n";
+/// Transient pairing (HomePods, Macs, AirPlay 2 speakers).
+const HKP_TRANSIENT: &str = "User-Agent: AirPlay/320.20\r\nConnection: keep-alive\r\nX-Apple-HKP: 4\r\n";
 // OS 27 receivers check the sender's User-Agent (OwnTone, pyatv #2846).
 const UA: &str = "AirPlay/870.14.1";
 
@@ -212,6 +214,30 @@ impl Conn {
         Ok(r)
     }
 
+    /// Transient pairing (fixed code 3939, nothing saved), then switch to
+    /// encryption with keys from its SRP secret.
+    pub async fn transient(&mut self) -> Result<PairVerify> {
+        let r = self.transient_step(&PairSetup::m1_transient()).await?;
+        if r.status == 403 || r.status == 470 {
+            bail!("it refused this computer: set its AirPlay access (\"Allow Speakers & TV Access\" in the Home app, or AirPlay Receiver in a Mac's settings) to \"Anyone on the Same Network\"");
+        }
+        if r.status != 200 {
+            bail!("it doesn't support AirPlay 2 pairing ({})", r.status);
+        }
+        let ps = PairSetup::new(&r.body)?;
+        let (m3, srp) = ps.m3("3939")?;
+        let r = self.transient_step(&m3).await?;
+        let secret = ps.transient_secret(&r.body, &srp)?;
+        let pv = PairVerify::transient(secret)?;
+        let (w, rd) = pv.keys("Control-Salt", "Control-Write-Encryption-Key", "Control-Read-Encryption-Key").unwrap();
+        self.framer = Some(Framer::new(w, rd));
+        Ok(pv)
+    }
+
+    async fn transient_step(&mut self, body: &[u8]) -> Result<Response> {
+        self.request("POST", "/pair-setup", "HTTP/1.1", HKP_TRANSIENT, Some("application/octet-stream"), body).await
+    }
+
     /// Pair-Verify with saved credentials, then switch to encryption.
     pub async fn verify(&mut self, cred: &Credentials) -> Result<PairVerify> {
         let mut pv = PairVerify::new()?;
@@ -391,10 +417,15 @@ pub struct Base {
 }
 
 impl Base {
-    pub async fn open(addr: SocketAddr, iface: Option<&str>, cred: &Credentials, name: &str, password: Option<&str>) -> Result<Self> {
+    /// `cred`: a saved pairing (Apple TVs), or None for transient pairing
+    /// (HomePods, Macs, AirPlay 2 speakers).
+    pub async fn open(addr: SocketAddr, iface: Option<&str>, cred: Option<&Credentials>, name: &str, password: Option<&str>) -> Result<Self> {
         let mut c = Conn::open(addr, iface).await?;
         c.password = password.map(str::to_string);
-        let pv = c.verify(cred).await?;
+        let pv = match cred {
+            Some(cred) => c.verify(cred).await?,
+            None => c.transient().await?,
+        };
         let mut sid = [0u8; 4];
         openssl::rand::rand_bytes(&mut sid)?;
         let uri = format!("rtsp://{}/{}", c.local, u32::from_be_bytes(sid));
@@ -518,7 +549,7 @@ impl PlaySession {
         name: &str,
         password: Option<&str>,
     ) -> Result<Self> {
-        let mut b = Base::open(addr, iface, cred, name, password).await?;
+        let mut b = Base::open(addr, iface, Some(cred), name, password).await?;
         b.feedback().await?;
         let r = b.conn.request("GET", "/info", "RTSP/1.0", "", None, &[]).await?;
         log::debug!("GET /info -> {}", r.status);

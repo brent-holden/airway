@@ -245,6 +245,7 @@ impl AppWindow {
         self.switch_row(&settings, "Ask before new devices play here", v.receiver_ask, Command::ToggleAsk);
         self.switch_row(&settings, "Open mirror window full screen", v.fullscreen, Command::ToggleFullscreen);
         self.switch_row(&settings, "Remember audio destination", v.restore_audio, Command::ToggleRestoreAudio);
+        self.switch_row(&settings, "Low-latency AirPlay 2 to speakers (experimental)", v.airplay2_speakers, Command::ToggleAirPlay2);
         self.switch_row(&settings, "Group devices by type in the tray menu", v.group_destinations, Command::ToggleGrouping);
         self.switch_row(&settings, "Start Airway at login", v.autostart, Command::ToggleAutostart);
         self.content.append(&settings);
