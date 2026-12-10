@@ -16,7 +16,7 @@ The Flatpak works on any distribution and brings its own video codecs, so there'
 
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-wget https://github.com/brent-holden/airway/releases/download/v0.7.0/airway-0.7.0.flatpak
+wget https://github.com/brent-holden/airway/releases/download/v0.7/airway-0.7.0.flatpak
 flatpak install --user airway-0.7.0.flatpak
 ```
 
@@ -26,7 +26,7 @@ Flatpak can't install a bundle straight from a URL, so it's downloaded first. To
 
 ```sh
 sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
-sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.7.0/airway-0.7.0-1.fc45.x86_64.rpm
+sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.7/airway-0.7.0-1.fc45.x86_64.rpm
 ```
 
 The first line enables [RPM Fusion](https://rpmfusion.org/Configuration), which screen mirroring needs for its video codecs. Audio works without it.
