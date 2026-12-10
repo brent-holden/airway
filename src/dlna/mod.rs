@@ -351,7 +351,57 @@ impl Inner {
             MediaKind::Image => format!("Showing a photo from {}", p.controller),
         };
         let _ = self.events.send(ReceiverEvent::ClientConnected { what });
+        self.publish(p);
+        // The duration is known once the stream has started.
+        let me = self.clone();
+        let epoch = p.epoch;
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let p = me.player.lock().await;
+            if p.epoch == epoch {
+                me.publish(&p);
+            }
+        });
         Ok(())
+    }
+
+    /// Tells the desktop's media controls what's playing.
+    fn publish(&self, p: &Player) {
+        let Some(t) = &p.current else { return };
+        if p.element.is_none() || !matches!(p.state, State::Playing | State::Paused) {
+            return;
+        }
+        let kind = t.kind();
+        let length_us = Self::position(p).1.map(|d| d.useconds() as i64);
+        let _ = self.events.send(ReceiverEvent::Media(crate::desktop::NowPlaying {
+            title: t.didl.title.clone().unwrap_or_else(|| t.title()),
+            artist: t.didl.artist.clone(),
+            source: p.controller.clone(),
+            paused: p.state == State::Paused,
+            can_pause: kind != MediaKind::Image,
+            length_us,
+        }));
+    }
+
+    /// Pause/play/stop from this computer (the desktop's media controls).
+    async fn control(&self, a: crate::desktop::MediaAction) {
+        use crate::desktop::MediaAction;
+        let mut p = self.player.lock().await;
+        let Some(e) = p.element.clone() else { return };
+        let target = match (a, p.state) {
+            (MediaAction::Stop, _) => {
+                self.stop_playback(&mut p, true);
+                return;
+            }
+            (MediaAction::Pause | MediaAction::PlayPause, State::Playing) => State::Paused,
+            (MediaAction::Play | MediaAction::PlayPause, State::Paused) => State::Playing,
+            _ => return,
+        };
+        let gst_state = if target == State::Paused { gst::State::Paused } else { gst::State::Playing };
+        let _ = e.set_state(gst_state);
+        p.state = target;
+        self.notify_avt(&p);
+        self.publish(&p);
     }
 
     /// Lets go of the current pipeline without closing the window, because
@@ -477,6 +527,7 @@ impl Inner {
                         let _ = e.set_state(gst::State::Playing);
                         p.state = State::Playing;
                         self.notify_avt(&p);
+                        self.publish(&p);
                     }
                     (Some(_), _) | (None, State::Transitioning) => {}
                     (None, _) => {
@@ -494,6 +545,7 @@ impl Inner {
                         let _ = e.set_state(gst::State::Paused);
                         p.state = State::Paused;
                         self.notify_avt(&p);
+                        self.publish(&p);
                     }
                     (Some(_), State::Paused) => {}
                     _ => return Err((701, "Transition not available")),
@@ -975,6 +1027,13 @@ impl Renderer {
         }));
         log::info!("DLNA renderer \"{name}\" listening on TCP {HTTP_PORT}");
         Ok(Self { inner, tasks, _ssdp: ssdp })
+    }
+}
+
+impl Renderer {
+    /// Pause/play/stop from the desktop's media controls.
+    pub async fn control(&self, a: crate::desktop::MediaAction) {
+        self.inner.control(a).await;
     }
 }
 

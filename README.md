@@ -88,6 +88,8 @@ To mirror your phone's screen, use one of these. They record the screen and send
 - Android's own *Cast* button and screen mirroring use Google Cast, which only Google-certified devices can receive, so they won't list Airway. YouTube and Netflix also only cast that way.
 - DLNA can't ask for a code, so it's off while a receiver PIN is set.
 
+**Media controls and notifications.** While something plays on the receiver, it shows in GNOME's media controls (the clock menu and the lock screen): pause and play for media from Android apps, stop for everything. A notification says when a device starts playing here, with a **Disconnect** button.
+
 **Settings** also let you rename the receiver, group devices by type, remember where audio was playing, and start Airway at login. The device list refreshes itself every 30 seconds; **Refresh devices** does it straight away.
 
 ### Apple TVs

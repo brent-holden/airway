@@ -21,7 +21,7 @@ jobs:
             build-essential pkg-config cargo rustc libssl-dev libgtk-4-dev \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
-            git ca-certificates >/dev/null
+            dbus git ca-certificates >/dev/null
       - uses: actions/checkout@v4
       - name: Cache cargo
         uses: actions/cache@v4
@@ -37,3 +37,5 @@ jobs:
         run: cargo test --locked
       - name: DLNA renderer end to end
         run: cargo run --locked --example dlna_test
+      - name: Media controls (MPRIS) on a private session bus
+        run: dbus-run-session -- cargo run --locked --example mpris_test

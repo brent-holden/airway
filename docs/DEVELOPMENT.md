@@ -84,6 +84,7 @@ cargo run --example url_mirror_test -- 127.0.0.1:7000 10 [PIN]  # mirroring to a
 cargo run --example window_capture_test            # frames GNOME delivers for a picked screen or window
 cargo run --example window_mirror_test             # the real mirroring pipeline on a picked window, no TV
 cargo run --example dlna_test                      # the DLNA renderer end to end, as an Android app would drive it (no window)
+cargo run --example mpris_test                     # the media-controls player (use dbus-run-session -- … for a private bus)
 ```
 
 `fake_ipad` acts like an iPad: it runs the RTSP, pairing and FairPlay handshake, does SETUP, streams encrypted H.264 test video and AAC audio, and answers timing requests. Its one shortcut: there's no FairPlay *sender* outside Apple devices, so it derives the expected session key with the same FairPlay code instead of producing a genuine Apple `ekey`.

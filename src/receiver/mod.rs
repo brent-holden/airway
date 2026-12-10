@@ -37,6 +37,9 @@ pub enum ReceiverEvent {
     /// Someone is using the receiver; `what` is the status line for the menu.
     ClientConnected { what: String },
     ClientDisconnected,
+    /// Details of what's playing (DLNA media), for the desktop's media
+    /// controls; follows `ClientConnected`.
+    Media(crate::desktop::NowPlaying),
     Error(String),
 }
 
@@ -307,6 +310,16 @@ impl Receiver {
     /// Drop the connected sender, if any (e.g. user closed the window).
     pub fn disconnect_client(&self) {
         self.shared.kick_active();
+    }
+
+    /// Play/pause from the desktop's media controls (DLNA media only; a
+    /// mirrored screen can only be stopped).
+    pub async fn media_action(&self, a: crate::desktop::MediaAction) {
+        if a == crate::desktop::MediaAction::Stop {
+            self.disconnect_client();
+        } else if let Some(d) = &self._dlna {
+            d.control(a).await;
+        }
     }
 }
 

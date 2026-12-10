@@ -1,7 +1,7 @@
 use airway::cast::{CastEvent, CastManager, discovery, stream::CAST_SINK};
 use airway::airplay_video::{self, Pairings, capture, hap, session};
 use airway::raop_password::{PasswordSink, Passwords};
-use airway::{audio_out, config, diagnose, help_window, icons, raop_password, raop_probe, receiver, tray, video};
+use airway::{audio_out, config, desktop, diagnose, help_window, icons, raop_password, raop_probe, receiver, tray, video};
 
 use anyhow::Result;
 use config::Config;
@@ -158,6 +158,11 @@ struct Controller {
     ap2: std::collections::HashMap<String, airplay_video::audio::Ap2Sink>,
     /// What to retry once the user enters a paired Apple TV's password.
     after_password: Option<(String, AfterPair)>,
+    /// GNOME media controls for what the receiver plays.
+    mpris: Option<desktop::Mpris>,
+    notifier: Option<desktop::Notifier>,
+    /// The "… is playing on this computer" notification.
+    client_note: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -1086,11 +1091,56 @@ impl Controller {
             .join("\n\n────────────────────\n\n")
     }
 
-    fn event(&mut self, e: ReceiverEvent) {
+    async fn event(&mut self, e: ReceiverEvent) {
         match e {
-            ReceiverEvent::ClientConnected { what } => self.view.client = Some(what),
-            ReceiverEvent::ClientDisconnected => self.view.client = None,
+            ReceiverEvent::ClientConnected { what } => {
+                let new_session = self.view.client.is_none();
+                self.view.client = Some(what.clone());
+                // A mirrored screen: shown in the media controls, stop only.
+                // (DLNA media follows with the details in `Media`.)
+                let source = what.rsplit(" from ").next().unwrap_or("").to_string();
+                self.set_now_playing(Some(desktop::NowPlaying {
+                    title: what.clone(),
+                    artist: None,
+                    source,
+                    paused: false,
+                    can_pause: false,
+                    length_us: None,
+                }))
+                .await;
+                if new_session {
+                    if let Some(n) = &self.notifier {
+                        self.client_note = n.notify(&what, "on this computer", &[("disconnect", "Disconnect")], self.client_note).await;
+                    }
+                }
+            }
+            ReceiverEvent::ClientDisconnected => {
+                self.view.client = None;
+                self.set_now_playing(None).await;
+                if let Some(n) = &self.notifier {
+                    n.close(std::mem::take(&mut self.client_note)).await;
+                }
+            }
+            ReceiverEvent::Media(np) => self.set_now_playing(Some(np)).await,
             ReceiverEvent::Error(msg) => self.view.receiver_error = Some(msg),
+        }
+    }
+
+    async fn set_now_playing(&mut self, np: Option<desktop::NowPlaying>) {
+        if let Some(m) = &mut self.mpris {
+            m.update(np).await;
+        }
+    }
+
+    /// A button in one of our notifications was clicked.
+    async fn notification_action(&mut self, id: u32, key: &str) {
+        match key {
+            "disconnect" if id == self.client_note => {
+                if let Some(r) = &self.receiver {
+                    r.disconnect_client();
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -1133,7 +1183,20 @@ async fn controller(
         mirror: None,
         ap2: Default::default(),
         after_password: None,
+        mpris: None,
+        notifier: None,
+        client_note: 0,
     };
+    let (media_tx, mut media_rx) = mpsc::unbounded_channel();
+    match desktop::Mpris::start(media_tx).await {
+        Ok(m) => c.mpris = Some(m),
+        Err(e) => log::warn!("media controls (MPRIS) unavailable: {e:#}"),
+    }
+    let (note_tx, mut note_rx) = mpsc::unbounded_channel();
+    match desktop::Notifier::start(note_tx).await {
+        Ok(n) => c.notifier = Some(n),
+        Err(e) => log::warn!("notifications unavailable: {e:#}"),
+    }
 
     // Leftovers from a crash or kill mid-mirror; and never treat one of our
     // own sinks as the local speakers (older versions could save that).
@@ -1209,7 +1272,13 @@ async fn controller(
             Some(cmd) = cmd_rx.recv() => {
                 if !c.command(cmd).await { break; }
             }
-            Some(ev) = events_rx.recv() => c.event(ev),
+            Some(ev) = events_rx.recv() => c.event(ev).await,
+            Some(a) = media_rx.recv() => {
+                if let Some(r) = &c.receiver {
+                    r.media_action(a).await;
+                }
+            }
+            Some((id, key)) = note_rx.recv() => c.notification_action(id, &key).await,
             Some(ev) = cast_rx.recv() => c.cast_event(ev).await,
             Some(d) = casts_rx.recv() => c.view.casts = d,
             _ = mirror_tick.tick(), if c.mirror.is_some() => {
