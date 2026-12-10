@@ -1,7 +1,7 @@
 %global app_id io.github.brent_holden.Airway
 
 Name:           airway
-Version:        0.8.0
+Version:        0.9.0
 Release:        1%{?dist}
 # GitHub releases group each major.minor: 0.7.0, 0.7.1… are all in "v0.7".
 %global minor_ver %(echo %{version} | cut -d. -f1,2)
@@ -142,6 +142,16 @@ fi
 %{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %changelog
+* Thu Dec 10 2026 Brent Holden - 0.9.0-1
+- Ask on this computer before a new device plays on the receiver
+  (Allow / Always allow / Deny); Android apps work with a receiver PIN
+- GNOME media controls (MPRIS) and notifications for what the receiver
+  plays
+- Notice network changes: re-check the firewall, notify with a fix
+- Mirror window keeps its size and full-screen monitor; DLNA slideshows
+  and playlists reuse the window
+- Flatpak repository on GitHub Pages for updates; CI on GitHub Actions
+
 * Thu Dec 10 2026 Brent Holden - 0.8.0-1
 - Play videos, music and photos from Android apps: the receiver is also a
   DLNA/UPnP media renderer (SSDP on 1900/udp, control on 7200/tcp), off
