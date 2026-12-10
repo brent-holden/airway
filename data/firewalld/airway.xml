@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <service>
   <short>Airway receiver</short>
-  <description>Airway AirPlay screen-mirroring receiver: RTSP control (7000/tcp), mirror video (7100/tcp), timing (7011/udp), audio (7012-7013/udp).</description>
+  <description>Airway receiver: AirPlay screen mirroring (RTSP control 7000/tcp, mirror video 7100/tcp, timing 7011/udp, audio 7012-7013/udp) and DLNA for Android apps (control 7200/tcp, SSDP discovery 1900/udp).</description>
   <port protocol="tcp" port="7000"/>
   <port protocol="tcp" port="7100"/>
+  <port protocol="tcp" port="7200"/>
   <port protocol="udp" port="7011-7013"/>
+  <port protocol="udp" port="1900"/>
 </service>

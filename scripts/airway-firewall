@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Opens/closes Airway's ports in firewalld or ufw, for the local network only.
 #
-#   airway-firewall enable    allow the AirPlay receiver from this LAN's IPv4
+#   airway-firewall enable    allow the receiver (AirPlay, DLNA) from this LAN's IPv4
 #                             subnet + IPv6 prefixes, and replies from speakers
 #                             (Chromecast stream, AirPlay timing) from private
 #                             address ranges
@@ -42,10 +42,12 @@ fi
 SVC_RECEIVER='<?xml version="1.0" encoding="utf-8"?>
 <service>
   <short>Airway receiver</short>
-  <description>Airway AirPlay screen-mirroring receiver: RTSP control (7000/tcp), mirror video (7100/tcp), timing (7011/udp), audio (7012-7013/udp).</description>
+  <description>Airway receiver: AirPlay screen mirroring (RTSP control 7000/tcp, mirror video 7100/tcp, timing 7011/udp, audio 7012-7013/udp) and DLNA for Android apps (control 7200/tcp, SSDP discovery 1900/udp).</description>
   <port protocol="tcp" port="7000"/>
   <port protocol="tcp" port="7100"/>
+  <port protocol="tcp" port="7200"/>
   <port protocol="udp" port="7011-7013"/>
+  <port protocol="udp" port="1900"/>
 </service>'
 SVC_SPEAKERS='<?xml version="1.0" encoding="utf-8"?>
 <service>
@@ -165,8 +167,9 @@ ufw_enable() {
     ufw_remove   # re-running replaces the rules (e.g. after moving networks)
     echo "ufw (interface $dev): receiver from $net4 ${nets6}; speakers from private ranges"
     for n in $net4 $nets6; do
-        ufw_add "$n" 7000,7100 tcp
+        ufw_add "$n" 7000,7100,7200 tcp
         ufw_add "$n" 7011:7013 udp
+        ufw_add "$n" 1900 udp
     done
     for n in $SPEAKER_SOURCES4 $nets6; do
         ufw_add "$n" 5353 udp

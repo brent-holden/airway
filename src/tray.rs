@@ -207,7 +207,7 @@ impl ksni::Tray for Tray {
         let v = &self.view;
         let mut lines = vec![];
         if let Some(c) = &v.client {
-            lines.push(format!("Mirroring from {c}"));
+            lines.push(c.clone());
         } else if v.receiver_on {
             lines.push(format!("Receiving as \"{}\"", v.receiver_name));
         }
@@ -314,7 +314,7 @@ impl ksni::Tray for Tray {
         m.push(
             StandardItem {
                 label: format!(
-                    "{}  AirPlay receiver: \"{}\"",
+                    "{}  Receiver: \"{}\"",
                     if v.receiver_on { "🟢" } else { "\u{2003}\u{2009}" },
                     v.receiver_name
                 ),
@@ -326,12 +326,15 @@ impl ksni::Tray for Tray {
         if let Some(err) = &v.receiver_error {
             m.push(label(format!("    \u{26a0}\u{fe0f} {err}")));
         } else if let Some(c) = &v.client {
-            m.push(label(format!("    Mirroring from {c}")));
+            m.push(label(format!("    {c}")));
             m.push(action("    Disconnect", "media-playback-stop-symbolic", Command::DisconnectClient));
-        } else if v.receiver_on {
+        } else if v.receiver_on && v.receiver_pin_on {
             m.push(label("    Waiting for an iPad or iPhone…"));
+            m.push(label("    Android apps (DLNA) are off while a receiver PIN is set"));
+        } else if v.receiver_on {
+            m.push(label("    Waiting for an iPad, iPhone or Android app…"));
         } else {
-            m.push(label("    Off. Click to let iPads and iPhones mirror here"));
+            m.push(label("    Off. Click to let iPads, iPhones and Android apps play here"));
         }
         m.push(MenuItem::Separator);
 

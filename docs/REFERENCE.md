@@ -10,6 +10,7 @@ Details behind the [README](../README.md): where Airway keeps its data, the port
 | `~/.config/airway/appletv-pairings.json` | Apple TV pairings (readable only by you) |
 | `~/.config/airway/airplay-passwords.json` | AirPlay passwords (readable only by you) |
 | `~/.local/share/airway/receiver-clients.json` | iPads and iPhones allowed past the receiver PIN |
+| `~/.local/share/airway/dlna-uuid` | the receiver's DLNA device id, so Android apps recognise it after a restart |
 
 A few advanced options exist only in `config.json`. Quit Airway before editing it.
 
@@ -30,6 +31,7 @@ For detailed logs, quit Airway and run `RUST_LOG=airway=debug airway` in a termi
 |---|---|
 | 7000/tcp, 7100/tcp | receiver: control and mirrored video |
 | 7011–7013/udp | receiver: timing, audio data, audio control |
+| 7200/tcp, 1900/udp | receiver: DLNA control and discovery (SSDP), for Android apps |
 | 8090/tcp | Chromecast audio stream (fetched by the Cast device) |
 | 8091/tcp, 7014/udp | screen mirroring stream and timing for Apple TVs |
 | 6001–6020/udp | AirPlay speakers' replies to the audio sender |

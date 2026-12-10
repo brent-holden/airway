@@ -73,21 +73,21 @@ fn profile_name(idc: u8) -> &'static str {
     }
 }
 
-async fn open_video(shared: &Shared, title: String) -> Option<gstreamer_app::AppSrc> {
+async fn open_video(shared: &Shared, owner: u64, title: String) -> Option<gstreamer_app::AppSrc> {
     let (tx, rx) = oneshot::channel();
-    shared.ui.send(UiRequest::OpenVideo { title, reply: tx }).await.ok()?;
+    shared.ui.send(UiRequest::OpenVideo { owner, title, reply: tx }).await.ok()?;
     rx.await.ok().flatten()
 }
 
-pub async fn run(shared: Arc<Shared>, aes_key: [u8; 16], scid: u64, title: String) {
-    match stream(&shared, aes_key, scid, title).await {
+pub async fn run(shared: Arc<Shared>, owner: u64, aes_key: [u8; 16], scid: u64, title: String) {
+    match stream(&shared, owner, aes_key, scid, title).await {
         Ok(()) => log::info!("mirror stream ended"),
         Err(e) => log::warn!("mirror stream: {e:#}"),
     }
-    let _ = shared.ui.send(UiRequest::CloseVideo).await;
+    let _ = shared.ui.send(UiRequest::CloseVideo { owner: Some(owner) }).await;
 }
 
-async fn stream(shared: &Shared, aes_key: [u8; 16], scid: u64, title: String) -> Result<()> {
+async fn stream(shared: &Shared, owner: u64, aes_key: [u8; 16], scid: u64, title: String) -> Result<()> {
     let (mut sock, peer) = tokio::time::timeout(Duration::from_secs(30), shared.mirror_listener.accept())
         .await
         .context("sender never opened the mirror stream")??;
@@ -95,7 +95,7 @@ async fn stream(shared: &Shared, aes_key: [u8; 16], scid: u64, title: String) ->
     log::info!("mirror stream connected from {peer}");
 
     let mut cipher = stream_cipher(&aes_key, scid)?;
-    let appsrc = open_video(shared, title).await.context("could not open video output")?;
+    let appsrc = open_video(shared, owner, title).await.context("could not open video output")?;
 
     let mut header = [0u8; 128];
     let mut pending_config: Option<Vec<u8>> = None;

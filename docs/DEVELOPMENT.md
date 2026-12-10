@@ -51,6 +51,19 @@ Building, packaging, how Airway works inside, and how to test it. For using Airw
 
 Video is rendered with `gtk4paintablesink` (GL when available) in a GTK4 window.
 
+**DLNA renderer** (`src/dlna/`), for Android apps. It starts and stops with the receiver, except while a receiver PIN is set, since DLNA has no authentication.
+
+| file | role |
+|---|---|
+| `ssdp.rs` | answers `M-SEARCH` and multicasts `NOTIFY ssdp:alive`/`byebye` on UDP 1900 (shared with other UPnP software through `SO_REUSEPORT`), on multicast-capable LAN interfaces only |
+| `mod.rs` | HTTP on TCP 7200: the device description, SOAP control for AVTransport, RenderingControl and ConnectionManager, and GENA events (`LastChange`) |
+| `xml.rs` | the descriptions, SOAP envelopes, and parsing of SOAP arguments and DIDL-Lite metadata |
+
+- **Playback:** `SetAVTransportURI` + `Play` asks the GTK thread for `VideoWindow::open_media`, which plays a video with `playbin` in the mirror window, holds a photo on screen with `uridecodebin ! imagefreeze`, or plays music with a window-less `playbin`. The renderer controls the returned pipeline directly: pause, seek, position and volume. Whether something is a video, a song or a photo comes from the DIDL class, then its MIME type, then the file extension.
+- **Next track:** at end of stream, a URI queued with `SetNextAVTransportURI` plays on its own.
+- **Sharing the screen with AirPlay:** a `Floor` in `src/receiver/mod.rs` holds whoever is using the receiver. Claiming it kicks the previous holder, and **Disconnect** kicks whoever has it. Every window has an owner, and `CloseVideo` only closes its owner's window, so a session that ends late can't close the next one's window.
+- **Safety:** only `http(s)://` URIs are played, never local files. Event callbacks have to point back at the subscriber's own address (CVE-2020-12695).
+
 ## Testing
 
 ```sh
@@ -68,6 +81,7 @@ cargo run --example mirror_keepalive_test          # a kept-alive connection can
 cargo run --example url_mirror_test -- 127.0.0.1:7000 10 [PIN]  # mirroring to an Airway receiver, end to end
 cargo run --example window_capture_test            # frames GNOME delivers for a picked screen or window
 cargo run --example window_mirror_test             # the real mirroring pipeline on a picked window, no TV
+cargo run --example dlna_test                      # the DLNA renderer end to end, as an Android app would drive it (no window)
 ```
 
 `fake_ipad` acts like an iPad: it runs the RTSP, pairing and FairPlay handshake, does SETUP, streams encrypted H.264 test video and AAC audio, and answers timing requests. Its one shortcut: there's no FairPlay *sender* outside Apple devices, so it derives the expected session key with the same FairPlay code instead of producing a genuine Apple `ekey`.

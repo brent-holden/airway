@@ -353,14 +353,23 @@ pub async fn firewall_issues(inp: &Inputs) -> Vec<Issue> {
     if inp.receiver_on {
         // Any LAN address will do as the sample source; use the gateway.
         let src = gw.unwrap_or(IpAddr::from([192, 168, 0, 1]));
-        let need = [(Proto::Tcp, 7000), (Proto::Tcp, 7100), (Proto::Udp, 7011), (Proto::Udp, 7012), (Proto::Udp, 7013)];
+        let need = [
+            (Proto::Tcp, 7000),
+            (Proto::Tcp, 7100),
+            (Proto::Udp, 7011),
+            (Proto::Udp, 7012),
+            (Proto::Udp, 7013),
+            (Proto::Tcp, crate::dlna::HTTP_PORT),
+            (Proto::Udp, crate::dlna::ssdp::SSDP_PORT),
+        ];
         let blocked: Vec<_> = need.iter().copied().filter(|(p, n)| !fw.allows(*p, *n, src)).collect();
         if !blocked.is_empty() {
             issues.push(Issue {
-                title: "Firewall blocks the AirPlay receiver".into(),
+                title: "Firewall blocks the receiver".into(),
                 detail: format!(
                     "Your firewall (zone \"{}\") rejects incoming {} from your local network. iPads and iPhones \
-                     will list this computer under Screen Mirroring but get stuck on \"Connecting…\".\n\n{fix}",
+                     may list this computer under Screen Mirroring but get stuck on \"Connecting…\", and Android \
+                     apps won't find it or can't play on it.\n\n{fix}",
                     fw.zone,
                     list_ports(&blocked)
                 ),
@@ -508,8 +517,8 @@ fn ufw_issues(inp: &Inputs) -> Vec<Issue> {
         title: "The firewall (ufw) may block Airway".into(),
         detail: format!(
             "{why} If it blocks Airway's ports, speakers and TVs don't show up at all (their Bonjour replies are \
-             blocked), Apple TVs and Chromecasts can't fetch the stream from this computer, and iPads can't \
-             connect to the receiver.\n\n{}\n\n\
+             blocked), Apple TVs and Chromecasts can't fetch the stream from this computer, and iPads and \
+             Android apps can't connect to the receiver.\n\n{}\n\n\
              This warning goes away once an Apple TV or Chromecast has streamed from this computer.",
             fix_hint()
         ),

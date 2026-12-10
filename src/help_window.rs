@@ -114,11 +114,11 @@ pub fn about(app: &gtk::Application) {
     about.present();
 }
 
-/// Small dialog to rename the AirPlay receiver.
+/// Small dialog to rename the receiver.
 pub fn rename(app: &gtk::Application, current: &str, on_save: impl Fn(String) + 'static) {
     let window = gtk::Window::builder()
         .application(app)
-        .title("Rename AirPlay receiver")
+        .title("Rename receiver")
         .default_width(420)
         .resizable(false)
         .build();
@@ -131,7 +131,7 @@ pub fn rename(app: &gtk::Application, current: &str, on_save: impl Fn(String) + 
         .margin_end(18)
         .build();
     let hint = gtk::Label::builder()
-        .label("This is the name iPads and iPhones show under Screen Mirroring.")
+        .label("This is the name iPads and iPhones show under Screen Mirroring, and Android apps show in their list of devices.")
         .wrap(true)
         .xalign(0.0)
         .build();
@@ -297,7 +297,7 @@ pub fn pin(app: &gtk::Application, label: &str, password: Option<bool>, on_ok: i
 pub fn receiver_pin(app: &gtk::Application, current: Option<&str>, on_save: impl Fn(Option<String>) + 'static) {
     let window = gtk::Window::builder()
         .application(app)
-        .title("AirPlay receiver PIN")
+        .title("Receiver PIN")
         .default_width(420)
         .resizable(false)
         .build();
@@ -315,7 +315,7 @@ pub fn receiver_pin(app: &gtk::Application, current: Option<&str>, on_save: impl
     row.append(&lbl);
     row.append(&switch);
     let hint = gtk::Label::builder()
-        .label("iPads and iPhones will ask for this PIN when you pick this computer under Screen Mirroring. They remember it, so it's usually asked once.")
+        .label("iPads and iPhones will ask for this PIN when you pick this computer under Screen Mirroring. They remember it, so it's usually asked once. Android apps (DLNA) can't be asked for a PIN, so they can't play here while it's on.")
         .wrap(true)
         .xalign(0.0)
         .build();

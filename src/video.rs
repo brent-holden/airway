@@ -11,8 +11,22 @@ use gtk4::{gdk, glib};
 use std::cell::Cell;
 use std::rc::Rc;
 
+/// What a DLNA controller asked to play.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaKind {
+    Video,
+    /// Played without a window.
+    Audio,
+    /// A photo, shown until the controller stops it.
+    Image,
+}
+
+/// Called at the end of a stream (None) or on an error (Some).
+pub type OnEnd = Box<dyn Fn(Option<String>)>;
+
 pub struct VideoWindow {
-    window: gtk::ApplicationWindow,
+    /// None for music, which plays without a window.
+    window: Option<gtk::ApplicationWindow>,
     frames: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pipeline: gst::Pipeline,
     closing: Rc<Cell<bool>>,
@@ -91,7 +105,7 @@ impl VideoWindow {
         });
         // Fixed latency acts as a jitter buffer and keeps video level with audio.
         pipeline.set_latency(gst::ClockTime::from_mseconds(latency_ms));
-        let w = Self::build(app, title, fullscreen, on_user_close, pipeline, paintable, frames)?;
+        let w = Self::build(app, title, fullscreen, on_user_close, pipeline, paintable, frames, None)?;
         Ok((w, src))
     }
 
@@ -121,10 +135,102 @@ impl VideoWindow {
                 gst::PadProbeReturn::Ok
             });
         }
-        Self::build(app, title, fullscreen, on_user_close, pipeline, paintable, frames)
+        Self::build(app, title, fullscreen, on_user_close, pipeline, paintable, frames, None)
+    }
+
+    /// Plays media a DLNA controller sent: a video in the window, a photo
+    /// held on screen, or music with no window. Returns the pipeline, which
+    /// the DLNA renderer controls (state, seeking, volume) from its thread.
+    pub fn open_media(
+        app: &gtk::Application,
+        title: &str,
+        url: &str,
+        kind: MediaKind,
+        fullscreen: bool,
+        on_user_close: impl Fn() + 'static,
+        on_end: OnEnd,
+    ) -> Result<(Self, gst::Element)> {
+        let frames = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        match kind {
+            MediaKind::Audio => {
+                let fake = gst::ElementFactory::make("fakesink").build()?;
+                let playbin = gst::ElementFactory::make("playbin")
+                    .property("uri", url)
+                    .property("video-sink", &fake)
+                    .build()
+                    .context("playbin missing (install gstreamer1-plugins-base)")?;
+                // Album art in the file would otherwise be "video".
+                playbin.set_property_from_str("flags", "audio+soft-volume");
+                let pipeline = playbin.clone().downcast::<gst::Pipeline>().map_err(|_| anyhow::anyhow!("playbin is not a pipeline"))?;
+                let bus_watch = Self::watch(&pipeline, Some(on_end))?;
+                pipeline.set_state(gst::State::Playing).context("audio pipeline won't start")?;
+                let w = Self { window: None, frames, pipeline, closing: Rc::new(Cell::new(false)), _bus_watch: bus_watch };
+                Ok((w, playbin))
+            }
+            MediaKind::Video => {
+                let (sink, paintable) = make_sink()?;
+                let playbin = gst::ElementFactory::make("playbin")
+                    .property("uri", url)
+                    .property("video-sink", &sink)
+                    .build()
+                    .context("playbin missing (install gstreamer1-plugins-base)")?;
+                let pipeline = playbin.clone().downcast::<gst::Pipeline>().map_err(|_| anyhow::anyhow!("playbin is not a pipeline"))?;
+                let w = Self::build(app, title, fullscreen, on_user_close, pipeline, paintable, frames, Some(on_end))?;
+                Ok((w, playbin))
+            }
+            MediaKind::Image => {
+                // uridecodebin ! videoconvert ! imagefreeze ! sink: the one
+                // decoded picture is repeated, so it stays up until stopped.
+                let (sink, paintable) = make_sink()?;
+                let pipeline = gst::Pipeline::default();
+                let decode = gst::ElementFactory::make("uridecodebin").property("uri", url).build()?;
+                let convert = gst::ElementFactory::make("videoconvert").build()?;
+                let freeze = gst::ElementFactory::make("imagefreeze").build().context("imagefreeze missing (install gstreamer1-plugins-good)")?;
+                pipeline.add_many([&decode, &convert, &freeze, &sink])?;
+                gst::Element::link_many([&convert, &freeze, &sink])?;
+                let conv = convert.downgrade();
+                decode.connect_pad_added(move |_, pad| {
+                    let Some(conv) = conv.upgrade() else { return };
+                    let is_video = pad.current_caps().or_else(|| Some(pad.query_caps(None))).is_some_and(|c| {
+                        c.structure(0).is_some_and(|s| s.name().starts_with("video/"))
+                    });
+                    let sinkpad = conv.static_pad("sink").unwrap();
+                    if is_video && !sinkpad.is_linked() {
+                        let _ = pad.link(&sinkpad);
+                    }
+                });
+                let element = pipeline.clone().upcast::<gst::Element>();
+                let w = Self::build(app, title, fullscreen, on_user_close, pipeline, paintable, frames, Some(on_end))?;
+                Ok((w, element))
+            }
+        }
+    }
+
+    /// Logs pipeline errors; reports the end of the stream and errors to `on_end`.
+    fn watch(pipeline: &gst::Pipeline, on_end: Option<OnEnd>) -> Result<gst::bus::BusWatchGuard> {
+        Ok(pipeline.bus().unwrap().add_watch_local(move |_, msg| {
+            use gst::MessageView;
+            match msg.view() {
+                MessageView::Error(e) => {
+                    log::warn!("video pipeline error: {} ({:?})", e.error(), e.debug());
+                    if let Some(f) = &on_end {
+                        f(Some(e.error().to_string()));
+                    }
+                }
+                MessageView::Eos(_) => {
+                    if let Some(f) = &on_end {
+                        f(None);
+                    }
+                }
+                MessageView::Warning(w) => log::debug!("video pipeline warning: {}", w.error()),
+                _ => {}
+            }
+            glib::ControlFlow::Continue
+        })?)
     }
 
     /// The window around a video pipeline, with full-screen controls.
+    #[allow(clippy::too_many_arguments)]
     fn build(
         app: &gtk::Application,
         title: &str,
@@ -133,16 +239,9 @@ impl VideoWindow {
         pipeline: gst::Pipeline,
         paintable: gdk::Paintable,
         frames: std::sync::Arc<std::sync::atomic::AtomicU64>,
+        on_end: Option<OnEnd>,
     ) -> Result<Self> {
-        let bus_watch = pipeline.bus().unwrap().add_watch_local(|_, msg| {
-            use gst::MessageView;
-            match msg.view() {
-                MessageView::Error(e) => log::warn!("video pipeline error: {} ({:?})", e.error(), e.debug()),
-                MessageView::Warning(w) => log::debug!("video pipeline warning: {}", w.error()),
-                _ => {}
-            }
-            glib::ControlFlow::Continue
-        })?;
+        let bus_watch = Self::watch(&pipeline, on_end)?;
 
         let picture = gtk::Picture::builder()
             .paintable(&paintable)
@@ -306,14 +405,16 @@ impl VideoWindow {
         }
         window.present();
         pipeline.set_state(gst::State::Playing).context("video pipeline won't start")?;
-        Ok(Self { window, frames, pipeline, closing, _bus_watch: bus_watch })
+        Ok(Self { window: Some(window), frames, pipeline, closing, _bus_watch: bus_watch })
     }
 
     pub fn close(self) {
-        log::info!("mirror window closed after {} decoded frames", self.frames.load(std::sync::atomic::Ordering::Relaxed));
         self.closing.set(true);
         let _ = self.pipeline.set_state(gst::State::Null);
-        self.window.close();
+        if let Some(w) = &self.window {
+            log::info!("mirror window closed after {} decoded frames", self.frames.load(std::sync::atomic::Ordering::Relaxed));
+            w.close();
+        }
     }
 }
 
