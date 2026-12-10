@@ -15,6 +15,9 @@ pub enum Command {
     ToggleFullscreen,
     ToggleAutostart,
     ToggleRestoreAudio,
+    /// "Ask before new devices play here".
+    ToggleAsk,
+    ForgetDevices,
     ToggleGrouping,
     RenameReceiver,
     ReceiverPin,
@@ -48,6 +51,7 @@ pub struct View {
     pub fullscreen: bool,
     pub autostart: bool,
     pub restore_audio: bool,
+    pub receiver_ask: bool,
     pub group_destinations: bool,
     /// Problems found by self-diagnosis.
     pub issues: Vec<crate::diagnose::Issue>,
@@ -328,9 +332,6 @@ impl ksni::Tray for Tray {
         } else if let Some(c) = &v.client {
             m.push(label(format!("    {c}")));
             m.push(action("    Disconnect", "media-playback-stop-symbolic", Command::DisconnectClient));
-        } else if v.receiver_on && v.receiver_pin_on {
-            m.push(label("    Waiting for an iPad or iPhone…"));
-            m.push(label("    Android apps (DLNA) are off while a receiver PIN is set"));
         } else if v.receiver_on {
             m.push(label("    Waiting for an iPad, iPhone or Android app…"));
         } else {
@@ -349,6 +350,8 @@ impl ksni::Tray for Tray {
                         "dialog-password-symbolic",
                         Command::ReceiverPin,
                     ),
+                    check("Ask before new devices play here", v.receiver_ask, Command::ToggleAsk),
+                    action("Forget allowed devices", "edit-clear-symbolic", Command::ForgetDevices),
                     check("Group devices by type", v.group_destinations, Command::ToggleGrouping),
                     check("Remember audio destination", v.restore_audio, Command::ToggleRestoreAudio),
                     check("Start Airway at login", v.autostart, Command::ToggleAutostart),

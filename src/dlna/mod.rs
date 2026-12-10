@@ -8,14 +8,15 @@
 //! (volume, mute) and ConnectionManager (what formats we take). It can also
 //! subscribe to state changes (GENA), which we push to its callback URL.
 //!
-//! DLNA has no authentication, so the renderer only runs while no receiver
-//! PIN is set (see `receiver::Receiver::start`).
+//! DLNA has no authentication, so a controller needs the user's OK before
+//! its first playback (`receiver::access`).
 
 pub mod ssdp;
 pub mod xml;
 
 use crate::config::data_dir;
 use crate::receiver::rtsp::{Request, read_request};
+use crate::receiver::access::{self, Access};
 use crate::receiver::{Floor, ReceiverEvent, UiRequest};
 use crate::video::MediaKind;
 use anyhow::{Context, Result};
@@ -135,6 +136,7 @@ struct Inner {
     name: String,
     uuid: String,
     floor: Arc<Floor>,
+    access: Arc<Access>,
     events: mpsc::UnboundedSender<ReceiverEvent>,
     ui: async_channel::Sender<UiRequest>,
     player: tokio::sync::Mutex<Player>,
@@ -333,6 +335,8 @@ impl Inner {
             Err(_) => None,
         };
         let Some(element) = element else {
+            // A window reused from the previous item would still show it.
+            let _ = self.ui.try_send(UiRequest::CloseVideo { owner: Some(OWNER) });
             self.floor.release(OWNER);
             p.error = true;
             p.state = State::Stopped;
@@ -349,7 +353,66 @@ impl Inner {
             MediaKind::Image => format!("Showing a photo from {}", p.controller),
         };
         let _ = self.events.send(ReceiverEvent::ClientConnected { what });
+        self.publish(p);
+        // The duration is known once the stream has started.
+        let me = self.clone();
+        let epoch = p.epoch;
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let p = me.player.lock().await;
+            if p.epoch == epoch {
+                me.publish(&p);
+            }
+        });
         Ok(())
+    }
+
+    /// Tells the desktop's media controls what's playing.
+    fn publish(&self, p: &Player) {
+        let Some(t) = &p.current else { return };
+        if p.element.is_none() || !matches!(p.state, State::Playing | State::Paused) {
+            return;
+        }
+        let kind = t.kind();
+        let length_us = Self::position(p).1.map(|d| d.useconds() as i64);
+        let _ = self.events.send(ReceiverEvent::Media(crate::desktop::NowPlaying {
+            title: t.didl.title.clone().unwrap_or_else(|| t.title()),
+            artist: t.didl.artist.clone(),
+            source: p.controller.clone(),
+            paused: p.state == State::Paused,
+            can_pause: kind != MediaKind::Image,
+            length_us,
+        }));
+    }
+
+    /// Pause/play/stop from this computer (the desktop's media controls).
+    async fn control(&self, a: crate::desktop::MediaAction) {
+        use crate::desktop::MediaAction;
+        let mut p = self.player.lock().await;
+        let Some(e) = p.element.clone() else { return };
+        let target = match (a, p.state) {
+            (MediaAction::Stop, _) => {
+                self.stop_playback(&mut p, true);
+                return;
+            }
+            (MediaAction::Pause | MediaAction::PlayPause, State::Playing) => State::Paused,
+            (MediaAction::Play | MediaAction::PlayPause, State::Paused) => State::Playing,
+            _ => return,
+        };
+        let gst_state = if target == State::Paused { gst::State::Paused } else { gst::State::Playing };
+        let _ = e.set_state(gst_state);
+        p.state = target;
+        self.notify_avt(&p);
+        self.publish(&p);
+    }
+
+    /// Lets go of the current pipeline without closing the window, because
+    /// the next item is about to play in it (`start_playback` follows).
+    fn detach(p: &mut Player) {
+        p.epoch += 1;
+        if let Some(e) = p.element.take() {
+            let _ = e.set_state(gst::State::Paused);
+        }
     }
 
     /// Stops playing and closes our window. `release`: also give up the
@@ -391,7 +454,15 @@ impl Inner {
 
     // ------------------------------------------------------------ SOAP
 
-    async fn soap(self: &Arc<Self>, svc: Svc, action: &str, body: &str, from: String) -> Result<Out, Fault> {
+    async fn soap(self: &Arc<Self>, svc: Svc, action: &str, body: &str, from: String, peer: IpAddr) -> Result<Out, Fault> {
+        // Starting playback needs the user's OK the first time (before the
+        // player is locked: the question can take a while).
+        if svc == Svc::AvTransport && matches!(action, "SetAVTransportURI" | "SetNextAVTransportURI" | "Play") {
+            let detail = format!("a DLNA app at {}", peer.to_canonical());
+            if !self.access.admit(&access::device_key(peer), &from, &detail).await {
+                return Err((606, "Action not authorized"));
+            }
+        }
         if svc != Svc::Connection {
             // Every AVTransport/RenderingControl action has InstanceID 0.
             if let Some(id) = xml::element(body, "InstanceID") {
@@ -430,9 +501,11 @@ impl Inner {
                 }
                 p.controller = from;
                 let was_playing = matches!(p.state, State::Playing | State::Transitioning);
-                if p.element.is_some() || p.state == State::Transitioning {
-                    // Keep the screen if the new URI starts playing straight away.
-                    self.stop_playback(&mut p, !was_playing);
+                if was_playing {
+                    // The new URI plays straight away, in the same window.
+                    Self::detach(&mut p);
+                } else if p.element.is_some() {
+                    self.stop_playback(&mut p, true);
                 }
                 p.current = Some(Track::new(uri, meta));
                 p.state = State::Stopped;
@@ -464,6 +537,7 @@ impl Inner {
                         let _ = e.set_state(gst::State::Playing);
                         p.state = State::Playing;
                         self.notify_avt(&p);
+                        self.publish(&p);
                     }
                     (Some(_), _) | (None, State::Transitioning) => {}
                     (None, _) => {
@@ -481,6 +555,7 @@ impl Inner {
                         let _ = e.set_state(gst::State::Paused);
                         p.state = State::Paused;
                         self.notify_avt(&p);
+                        self.publish(&p);
                     }
                     (Some(_), State::Paused) => {}
                     _ => return Err((701, "Transition not available")),
@@ -515,7 +590,7 @@ impl Inner {
                 if let Some(next) = p.next.take() {
                     let playing = p.element.is_some();
                     if playing {
-                        self.stop_playback(&mut p, false);
+                        Self::detach(&mut p);
                     }
                     p.current = Some(next);
                     if playing {
@@ -814,7 +889,7 @@ impl Inner {
                 if !action.starts_with("Get") {
                     log::debug!("DLNA: {action} from {from}");
                 }
-                match self.soap(svc, &action, &body, from).await {
+                match self.soap(svc, &action, &body, from, peer.ip()).await {
                     Ok(out) => (200, "OK", xml_type(), xml::soap_response(svc.urn(), &action, &out).into_bytes()),
                     Err((code, desc)) => {
                         log::info!("DLNA: {action} failed: {code} {desc}");
@@ -907,6 +982,7 @@ impl Renderer {
     pub async fn start(
         name: &str,
         floor: Arc<Floor>,
+        access: Arc<Access>,
         events: mpsc::UnboundedSender<ReceiverEvent>,
         ui: async_channel::Sender<UiRequest>,
     ) -> Result<Self> {
@@ -920,6 +996,7 @@ impl Renderer {
             name: name.to_string(),
             uuid,
             floor,
+            access,
             events,
             ui,
             player: tokio::sync::Mutex::new(Player {
@@ -962,6 +1039,13 @@ impl Renderer {
         }));
         log::info!("DLNA renderer \"{name}\" listening on TCP {HTTP_PORT}");
         Ok(Self { inner, tasks, _ssdp: ssdp })
+    }
+}
+
+impl Renderer {
+    /// Pause/play/stop from the desktop's media controls.
+    pub async fn control(&self, a: crate::desktop::MediaAction) {
+        self.inner.control(a).await;
     }
 }
 

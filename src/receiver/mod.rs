@@ -7,6 +7,7 @@
 //!   UDP 7011  timing (NTP-style)
 //!   TCP 7200  DLNA renderer        UDP 1900  DLNA discovery (SSDP)
 
+pub mod access;
 pub mod audio;
 pub mod crypto;
 pub mod fairplay;
@@ -37,6 +38,9 @@ pub enum ReceiverEvent {
     /// Someone is using the receiver; `what` is the status line for the menu.
     ClientConnected { what: String },
     ClientDisconnected,
+    /// Details of what's playing (DLNA media), for the desktop's media
+    /// controls; follows `ClientConnected`.
+    Media(crate::desktop::NowPlaying),
     Error(String),
 }
 
@@ -84,6 +88,8 @@ pub enum UiRequest {
     /// Ask for an AirPlay speaker's password.
     /// `pin`: it's another Airway's receiver PIN, not an AirPlay password.
     AskPassword { node: String, label: String, wrong: bool, pin: bool },
+    /// "Allow this device?" as a dialog (when notifications don't work).
+    AskAllow { name: String, detail: String, reply: oneshot::Sender<access::Decision> },
     /// Controller finished shutting down; quit the GTK app.
     Quit,
 }
@@ -96,6 +102,8 @@ pub struct ReceiverSettings {
     pub max_fps: u32,
     pub latency_ms: u64,
     pub pin: Option<String>,
+    /// Ask before a new device plays here.
+    pub ask: bool,
 }
 
 impl From<&Config> for ReceiverSettings {
@@ -107,6 +115,7 @@ impl From<&Config> for ReceiverSettings {
             max_fps: c.max_fps,
             latency_ms: c.latency_ms,
             pin: c.receiver_pin.clone().filter(|p| !p.is_empty()),
+            ask: c.receiver_ask,
         }
     }
 }
@@ -126,6 +135,8 @@ pub struct Shared {
     pub ui: async_channel::Sender<UiRequest>,
     /// Who is using the screen; a new client kicks the old one.
     pub floor: Arc<Floor>,
+    /// "Allow this device?"
+    pub access: Arc<access::Access>,
     /// Current digest-auth nonce (receiver PIN).
     pub nonce: Mutex<Option<String>>,
     /// Devices that entered the current PIN.
@@ -193,8 +204,7 @@ pub struct Receiver {
     shared: Arc<Shared>,
     accept_task: JoinHandle<()>,
     adv_task: JoinHandle<()>,
-    /// DLNA renderer for Android apps; off while a receiver PIN is set,
-    /// since DLNA has no way to ask for one.
+    /// DLNA renderer for Android apps.
     _dlna: Option<crate::dlna::Renderer>,
 }
 
@@ -225,7 +235,10 @@ impl Receiver {
         settings: ReceiverSettings,
         events: mpsc::UnboundedSender<ReceiverEvent>,
         ui: async_channel::Sender<UiRequest>,
+        prompts: mpsc::UnboundedSender<access::Prompt>,
     ) -> Result<Self> {
+        // With a PIN, DLNA (which can't ask for one) still needs the user's OK.
+        let access = Arc::new(access::Access::new(settings.ask || settings.pin.is_some(), Some(prompts)));
         let identity = Identity::load_or_create(&data_dir().join("identity.pem"))?;
         let mac = device_mac();
         let device_id = mac.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":");
@@ -251,6 +264,7 @@ impl Receiver {
             events,
             ui,
             floor: Arc::new(Floor::default()),
+            access: access.clone(),
             nonce: Mutex::new(None),
             pin_clients: Mutex::new(settings.pin.as_deref().map(pin_pairing::Registry::load)),
             shutdown: tokio::sync::watch::channel(false).0,
@@ -286,19 +300,13 @@ impl Receiver {
             }
         });
 
-        let dlna = match &settings.pin {
-            Some(_) => {
-                log::info!("DLNA renderer off: a receiver PIN is set");
+        let dlna = match crate::dlna::Renderer::start(&settings.name, shared.floor.clone(), access, shared.events.clone(), shared.ui.clone()).await {
+            Ok(r) => Some(r),
+            Err(e) => {
+                log::error!("DLNA renderer: {e:#}");
+                let _ = shared.events.send(ReceiverEvent::Error(format!("Android (DLNA) unavailable: {e:#}")));
                 None
             }
-            None => match crate::dlna::Renderer::start(&settings.name, shared.floor.clone(), shared.events.clone(), shared.ui.clone()).await {
-                Ok(r) => Some(r),
-                Err(e) => {
-                    log::error!("DLNA renderer: {e:#}");
-                    let _ = shared.events.send(ReceiverEvent::Error(format!("Android (DLNA) unavailable: {e:#}")));
-                    None
-                }
-            },
         };
 
         Ok(Self { shared, accept_task, adv_task, _dlna: dlna })
@@ -307,6 +315,16 @@ impl Receiver {
     /// Drop the connected sender, if any (e.g. user closed the window).
     pub fn disconnect_client(&self) {
         self.shared.kick_active();
+    }
+
+    /// Play/pause from the desktop's media controls (DLNA media only; a
+    /// mirrored screen can only be stopped).
+    pub async fn media_action(&self, a: crate::desktop::MediaAction) {
+        if a == crate::desktop::MediaAction::Stop {
+            self.disconnect_client();
+        } else if let Some(d) = &self._dlna {
+            d.control(a).await;
+        }
     }
 }
 

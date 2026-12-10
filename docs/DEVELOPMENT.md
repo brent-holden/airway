@@ -9,9 +9,11 @@ Building, packaging, how Airway works inside, and how to test it. For using Airw
 | Per-user install from a checkout (opens the firewall for your LAN) | `scripts/install.sh` (`--no-firewall`, `--uninstall`) |
 | SRPM and RPM in a clean mock chroot | `packaging/build-rpm.sh` (output in `dist/`; `--local` uses plain `rpmbuild`) |
 | Flatpak bundle | `packaging/build-flatpak.sh` |
+| Publish the Flatpak to the update repository on GitHub Pages (after `build-flatpak.sh`) | `packaging/publish-flatpak-repo.sh` |
 | Ubuntu `.deb` (built and unit-tested in an Ubuntu container, needs podman) | `packaging/build-deb.sh` (`UBUNTU=26.10` for another release) |
 | Rebuild the release SRPM for another Fedora version | `mock --rebuild airway-*.src.rpm` |
 
+- **Flatpak repository:** an OSTree repo on the orphan branch `gh-pages`, served at `https://brent-holden.github.io/airway/repo/`, with `airway.flatpakrepo` and `airway.flatpakref` next to it. `publish-flatpak-repo.sh` signs it with a dedicated GPG key in `~/.local/share/airway-release/gnupg` (back that directory up: installs only accept updates signed with that key), keeps the last three builds, and force-pushes the branch as a single commit.
 - **Build dependencies:** `cargo`, `gcc`, `openssl-devel`, `gstreamer1-devel`, `gstreamer1-plugins-base-devel`, `gtk4-devel`. Packaging also needs `rpm-build`, `mock`, `cargo-rpm-macros` and `cargo-vendor-filterer`.
 - **Rust:** 1.93 or newer (`rust-version` in `Cargo.toml`, Ubuntu 26.04 LTS's version; dependencies are kept compatible with it).
 - **Runtime dependencies:** PipeWire with `pipewire-pulseaudio` and `pactl`, `avahi`, `gstreamer1-plugin-gtk4`, an AAC decoder (`fdkaacdec` or `avdec_aac`), and an H.264 High-profile decoder (see [Video codecs](REFERENCE.md#video-codecs)).
@@ -51,7 +53,9 @@ Building, packaging, how Airway works inside, and how to test it. For using Airw
 
 Video is rendered with `gtk4paintablesink` (GL when available) in a GTK4 window.
 
-**DLNA renderer** (`src/dlna/`), for Android apps. It starts and stops with the receiver, except while a receiver PIN is set, since DLNA has no authentication.
+**Allow this device** (`src/receiver/access.rs`). A device that didn't enter the receiver PIN is checked against the allowed lists before it may play: AirPlay at `SETUP` (keyed by the plist's `deviceID`), another Airway at `POST /play`, and a DLNA controller at `SetAVTransportURI`/`Play` (keyed by MAC address from `/proc/net/arp`, else IP address). An unknown device sends the controller a `Prompt`. The controller shows a critical-urgency notification with Deny / Allow / Always allow, or the `allow_device` dialog if notifications don't work. The request waits up to 30 s for the answer; a Deny is remembered for a minute.
+
+**DLNA renderer** (`src/dlna/`), for Android apps. It starts and stops with the receiver. DLNA has no authentication of its own, so DLNA controllers always need the user's OK, even when a receiver PIN is set.
 
 | file | role |
 |---|---|
@@ -82,6 +86,7 @@ cargo run --example url_mirror_test -- 127.0.0.1:7000 10 [PIN]  # mirroring to a
 cargo run --example window_capture_test            # frames GNOME delivers for a picked screen or window
 cargo run --example window_mirror_test             # the real mirroring pipeline on a picked window, no TV
 cargo run --example dlna_test                      # the DLNA renderer end to end, as an Android app would drive it (no window)
+cargo run --example mpris_test                     # the media-controls player (use dbus-run-session -- … for a private bus)
 ```
 
 `fake_ipad` acts like an iPad: it runs the RTSP, pairing and FairPlay handshake, does SETUP, streams encrypted H.264 test video and AAC audio, and answers timing requests. Its one shortcut: there's no FairPlay *sender* outside Apple devices, so it derives the expected session key with the same FairPlay code instead of producing a genuine Apple `ekey`.

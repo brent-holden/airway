@@ -9,6 +9,7 @@
 //! Needs nothing else on TCP 7200.
 
 use airway::dlna::{self, xml};
+use airway::receiver::access::{Access, Decision, Prompt};
 use airway::receiver::{Floor, ReceiverEvent, UiRequest};
 use anyhow::{Context, Result, bail, ensure};
 use gstreamer as gst;
@@ -197,7 +198,18 @@ async fn main() -> Result<()> {
     fake_ui(ui_rx, ui_log.clone());
     let (ev_tx, mut ev_rx) = tokio::sync::mpsc::unbounded_channel();
     let floor = Arc::new(Floor::default());
-    let _r = dlna::Renderer::start("Airway DLNA test", floor.clone(), ev_tx, ui_tx).await?;
+    // "Allow this device?": answered Allow, and counted.
+    let (prompt_tx, mut prompt_rx) = tokio::sync::mpsc::unbounded_channel::<Prompt>();
+    let asked: Arc<Mutex<Vec<String>>> = Default::default();
+    let a = asked.clone();
+    tokio::spawn(async move {
+        while let Some(p) = prompt_rx.recv().await {
+            a.lock().unwrap().push(p.name.clone());
+            let _ = p.reply.send(Decision::AllowOnce);
+        }
+    });
+    let access = Arc::new(Access::new(true, Some(prompt_tx)));
+    let _r = dlna::Renderer::start("Airway DLNA test", floor.clone(), access, ev_tx, ui_tx).await?;
 
     // 1. SSDP search, as a controller would.
     let u = UdpSocket::bind("0.0.0.0:0").await?;
@@ -294,6 +306,8 @@ async fn main() -> Result<()> {
     let uri = format!("http://127.0.0.1:{media}/tone.wav");
     ok("AVTransport", "SetAVTransportURI", &format!("<InstanceID>0</InstanceID><CurrentURI>{uri}</CurrentURI><CurrentURIMetaData>{meta}</CurrentURIMetaData>")).await?;
     ensure!(transport_state().await? == "STOPPED", "STOPPED after SetAVTransportURI");
+    ensure!(*asked.lock().unwrap() == vec!["DlnaTest".to_string()], "asked {:?}", asked.lock().unwrap());
+    step("asked once whether DlnaTest may play (answered Allow)");
     ok("AVTransport", "Play", "<InstanceID>0</InstanceID><Speed>1</Speed>").await?;
     ensure!(transport_state().await? == "PLAYING", "PLAYING after Play");
     let ev = tokio::time::timeout(Duration::from_secs(2), ev_rx.recv()).await?.context("no event")?;
@@ -358,6 +372,8 @@ async fn main() -> Result<()> {
     ensure!(floor.is_free(), "floor released");
     step("Stop releases the screen");
 
+    ensure!(asked.lock().unwrap().len() == 1, "asked again: {:?}", asked.lock().unwrap());
+    step("not asked again");
     let (st, _, _) = http("UNSUBSCRIBE", "/evt/AVTransport", &[("SID", &sid)], "").await?;
     ensure!(st == 200, "unsubscribe");
     let (st, b) = soap("AVTransport", "Bogus", "<InstanceID>0</InstanceID>").await?;

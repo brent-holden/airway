@@ -3,6 +3,7 @@ pub mod audio_out;
 pub mod avahi;
 pub mod cast;
 pub mod config;
+pub mod desktop;
 pub mod dlna;
 pub mod diagnose;
 pub mod help_window;

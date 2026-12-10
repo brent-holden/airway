@@ -25,6 +25,9 @@ finish-args:
   - --system-talk-name=org.fedoraproject.FirewallD1
   # Display scale, to crop shared windows correctly with fractional scaling
   - --talk-name=org.gnome.Mutter.DisplayConfig
+  # Media controls (MPRIS) for what the receiver plays, and notifications
+  - --own-name=org.mpris.MediaPlayer2.Airway
+  - --talk-name=org.freedesktop.Notifications
   # "Start Airway at login"
   - --filesystem=xdg-config/autostart:create
 build-options:

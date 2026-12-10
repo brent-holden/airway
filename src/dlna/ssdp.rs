@@ -177,8 +177,20 @@ impl Ssdp {
         let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + Duration::from_secs(2), Duration::from_secs(2));
         let mut early = 2;
         let mut buf = vec![0u8; 2048];
+        // A new network: join and announce there straight away.
+        let mut addrs = lan_addrs();
+        let mut watch = tokio::time::interval(Duration::from_secs(10));
         loop {
             tokio::select! {
+                _ = watch.tick() => {
+                    let now = lan_addrs();
+                    if now != addrs {
+                        log::info!("SSDP: network addresses changed; announcing again");
+                        addrs = now;
+                        self.join_groups();
+                        self.announce("ssdp:alive");
+                    }
+                }
                 r = self.sock.recv_from(&mut buf) => {
                     let Ok((n, peer)) = r else { continue };
                     self.handle(&buf[..n], peer);

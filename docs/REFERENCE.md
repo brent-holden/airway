@@ -7,9 +7,11 @@ Details behind the [README](../README.md): where Airway keeps its data, the port
 | file | contents |
 |---|---|
 | `~/.config/airway/config.json` | settings |
+| `~/.config/airway/window.json` | the mirror window's size and the monitor it last went full screen on |
 | `~/.config/airway/appletv-pairings.json` | Apple TV pairings (readable only by you) |
 | `~/.config/airway/airplay-passwords.json` | AirPlay passwords (readable only by you) |
 | `~/.local/share/airway/receiver-clients.json` | iPads and iPhones allowed past the receiver PIN |
+| `~/.local/share/airway/receiver-allowed.json` | devices you chose **Always allow** for |
 | `~/.local/share/airway/dlna-uuid` | the receiver's DLNA device id, so Android apps recognise it after a restart |
 
 A few advanced options exist only in `config.json`. Quit Airway before editing it.

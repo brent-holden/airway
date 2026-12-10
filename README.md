@@ -16,12 +16,12 @@ Tested with Apple TVs on tvOS 26 and 27, and iOS 27.
 The Flatpak works on any distribution and brings its own video codecs, so there's nothing else to install. On Ubuntu or Debian, first run `sudo apt install flatpak`.
 
 ```sh
-flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-wget https://github.com/brent-holden/airway/releases/download/v0.8/airway-0.8.0.flatpak
-flatpak install --user airway-0.8.0.flatpak
+flatpak install --user https://brent-holden.github.io/airway/airway.flatpakref
 ```
 
-Flatpak can't install a bundle straight from a URL, so it's downloaded first. To update, do the same with the new release.
+This installs from Airway's own Flatpak repository (signed, hosted on GitHub Pages), so updates arrive with `flatpak update` and in GNOME Software. It also adds Flathub, for the GNOME runtime Airway runs on.
+
+Each release also has a single-file bundle (`airway-X.Y.Z.flatpak`) on the [releases page](https://github.com/brent-holden/airway/releases), which can be installed with `flatpak install --user <file>`, but it doesn't update itself.
 
 ### Fedora RPM
 
@@ -66,9 +66,9 @@ Everything happens in the tray menu.
 
 **Mirror screen to.** Pick an Apple TV, or another computer running Airway with its receiver on, then choose your screen or a window in GNOME's sharing dialog. Your desktop sound goes with it. Click it again to stop. If the other computer has a receiver PIN, Airway asks for it once.
 
-**Receiver.** Turn it on, then pick **Airway** under *Screen Mirroring* on your iPad or iPhone. Its screen appears in a window: double-click or press <kbd>F11</kbd> for full screen. To require a code, set **Settings → Receiver PIN**.
+**Receiver.** Turn it on, then pick **Airway** under *Screen Mirroring* on your iPad or iPhone. Its screen appears in a window: double-click or press <kbd>F11</kbd> for full screen. The window keeps its size, and full screen opens on the monitor you last used it on. To keep it above other windows, press <kbd>Alt</kbd>+<kbd>Space</kbd> and choose *Always on Top*. The first time a new device tries to play here, Airway asks you in a notification: **Allow** (until Airway quits), **Always allow**, or **Deny**. To require a code on iPads and iPhones instead, set **Settings → Receiver PIN**. **Settings → Ask before new devices play here** turns the question off, and **Forget allowed devices** clears the always-allowed list.
 
-**Android.** With the receiver on, Airway is also a DLNA media renderer: Android apps that send to DLNA or UPnP devices list it under the receiver's name. Videos open in the same window as mirroring, photos stay on screen until the app moves on, and music plays without a window. The app controls play, pause, seeking and volume; **Disconnect** in the menu stops it.
+**Android.** With the receiver on, Airway is also a DLNA media renderer: Android apps that send to DLNA or UPnP devices list it under the receiver's name. Videos open in the same window as mirroring, photos stay on screen until the app moves on (the next one replaces it in the same window), and music plays without a window. The app controls play, pause, seeking and volume; **Disconnect** in the menu stops it.
 
 To play videos, music and photos:
 
@@ -86,7 +86,9 @@ To mirror your phone's screen, use one of these. They record the screen and send
 | [Screen Stream Mirroring](https://play.google.com/store/apps/details?id=com.mobzapp.screenstream.trial) | pick Airway under *Chromecast / UPnP / DLNA*; the free version has a time limit per session, *Pro* removes it |
 
 - Android's own *Cast* button and screen mirroring use Google Cast, which only Google-certified devices can receive, so they won't list Airway. YouTube and Netflix also only cast that way.
-- DLNA can't ask for a code, so it's off while a receiver PIN is set.
+- Android apps can't enter a receiver PIN, so they always get the *Allow* question instead, even when a PIN is set.
+
+**Media controls and notifications.** While something plays on the receiver, it shows in GNOME's media controls (the clock menu and the lock screen): pause and play for media from Android apps, stop for everything. A notification says when a device starts playing here, with a **Disconnect** button.
 
 **Settings** also let you rename the receiver, group devices by type, remember where audio was playing, and start Airway at login. The device list refreshes itself every 30 seconds; **Refresh devices** does it straight away.
 
@@ -103,13 +105,14 @@ Airway checks for common problems itself and lists them at the top of the tray m
 
 | problem | what to do |
 |---|---|
-| 🛑 *Firewall blocks…* | Click **❗ Fix firewall…**. Re-run it if you move to another network. |
+| 🛑 *Firewall blocks…* | Click **❗ Fix firewall…**. The receiver's rules only cover the network they were set up on, so after you move to another one, Airway notifies you and its **Fix firewall…** button sets them up again. |
 | No speakers or TVs show up | Usually the firewall blocking Bonjour (mDNS); the top of the menu says if so, and **❗ Fix firewall…** opens it. Devices appear within 30 seconds of it opening. Otherwise, check that this computer is on the same network as your devices (not a guest Wi-Fi). |
 | ⚠️ *The firewall (ufw) may block Airway* (Ubuntu) | Airway can't read ufw's rules. If you've turned ufw on, click **❗ Fix firewall…**. The warning clears once a TV or Chromecast has streamed from your computer. |
 | An Apple device says *403 Forbidden* | Apple devices on version 27 only accept paired senders. Apple TVs work once paired (click them); HomePods and Macs on 27 aren't supported yet. On older versions, set *Allow Access* to *Anyone on the Same Network*. |
 | An iPad's mirrored screen is garbled | The RPM needs RPM Fusion's H.264 decoder: `sudo dnf install libavcodec-freeworld`. |
 | The iPad doesn't list Airway | Check that the receiver is on (🟢) and the iPad is on the same network. |
-| An Android app doesn't list Airway | Check that the receiver is on (🟢), no receiver PIN is set, and the firewall allows the receiver (the top of the menu says if not). Some apps only search when opened: reopen the app. |
+| An Android app doesn't list Airway | Check that the receiver is on (🟢) and the firewall allows the receiver (the top of the menu says if not). Some apps only search when opened: reopen the app. |
+| A device can't play after you clicked *Deny* | It isn't asked about again for a minute. Try again after that. |
 | An Apple TV says "too many attempts" | Wait a minute or two and try pairing again. |
 | Mirroring to another computer fails with a timeout | Its firewall blocks the receiver: on that computer, click **❗ Fix firewall…** in Airway. |
 
