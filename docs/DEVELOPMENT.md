@@ -51,6 +51,8 @@ Building, packaging, how Airway works inside, and how to test it. For using Airw
 | `audio.rs` | RTP audio with AES-CBC payloads (AAC-ELD while mirroring, ALAC or AAC for audio-only) |
 | `ntp.rs` | the timing requests iOS expects during a session |
 
+**Window and tray** (`src/app_window.rs`, `src/tray.rs`). Airway is a single-instance GTK application: launching it again activates the running instance, which opens its window. The controller pushes its `View` to the tray and, when it changed, to the window, which rebuilds when anything but volumes changed and otherwise just moves the sliders. Per-speaker volume sets the PipeWire volume of the destination's sink (PipeWire passes it on to AirPlay speakers; an Apple TV's null sink applies it to the audio it streams) or sends Cast `SET_VOLUME` to a Chromecast. `--background` (used by start-at-login) skips opening the window; without a tray host the window always opens.
+
 Video is rendered with `gtk4paintablesink` (GL when available) in a GTK4 window.
 
 **Allow this device** (`src/receiver/access.rs`). A device that didn't enter the receiver PIN is checked against the allowed lists before it may play: AirPlay at `SETUP` (keyed by the plist's `deviceID`), another Airway at `POST /play`, and a DLNA controller at `SetAVTransportURI`/`Play` (keyed by MAC address from `/proc/net/arp`, else IP address). An unknown device sends the controller a `Prompt`. The controller shows a critical-urgency notification with Deny / Allow / Always allow, or the `allow_device` dialog if notifications don't work. The request waits up to 30 s for the answer; a Deny is remembered for a minute.
@@ -86,6 +88,7 @@ cargo run --example url_mirror_test -- 127.0.0.1:7000 10 [PIN]  # mirroring to a
 cargo run --example window_capture_test            # frames GNOME delivers for a picked screen or window
 cargo run --example window_mirror_test             # the real mirroring pipeline on a picked window, no TV
 cargo run --example dlna_test                      # the DLNA renderer end to end, as an Android app would drive it (no window)
+cargo run --example app_window_shot -- out.png      # renders the Airway window with sample devices (mutter --headless keeps it off screen)
 cargo run --example mpris_test                     # the media-controls player (use dbus-run-session -- … for a private bus)
 ```
 

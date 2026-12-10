@@ -270,3 +270,20 @@ pub async fn apply(targets: &[String], local: Option<&str>) -> Result<()> {
     }
     Ok(())
 }
+
+/// The volume (0.0-1.0) in `pactl get-sink-volume` output, from its first
+/// channel: "Volume: front-left: 52429 /  80% / -5.81 dB,   front-right: …".
+pub fn parse_volume(out: &str) -> Option<f64> {
+    let pct = out.split('/').nth(1)?.trim().strip_suffix('%')?;
+    Some(pct.trim().parse::<f64>().ok()? / 100.0)
+}
+
+#[cfg(test)]
+mod volume_tests {
+    #[test]
+    fn parses_pactl_volume() {
+        let out = "Volume: front-left: 52429 /  80% / -5.81 dB,   front-right: 52429 /  80% / -5.81 dB\n        balance 0.00\n";
+        assert_eq!(super::parse_volume(out), Some(0.8));
+        assert_eq!(super::parse_volume("nonsense"), None);
+    }
+}

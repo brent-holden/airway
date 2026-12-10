@@ -18,6 +18,10 @@ pub enum Command {
     /// "Ask before new devices play here".
     ToggleAsk,
     ForgetDevices,
+    /// Volume (0.0-1.0) of a destination we're sending to.
+    SetVolume(String, f64),
+    /// Open the Airway window.
+    ShowWindow,
     ToggleGrouping,
     RenameReceiver,
     ReceiverPin,
@@ -52,6 +56,8 @@ pub struct View {
     pub autostart: bool,
     pub restore_audio: bool,
     pub receiver_ask: bool,
+    /// Destination key -> volume (0.0-1.0), for destinations being sent to.
+    pub volumes: std::collections::HashMap<String, f64>,
     pub group_destinations: bool,
     /// Problems found by self-diagnosis.
     pub issues: Vec<crate::diagnose::Issue>,
@@ -92,6 +98,60 @@ pub fn cast_key(id: &str) -> String {
 
 impl View {
     /// All destinations as (label, icon, key), sorted by name.
+    /// The status light of an audio destination.
+    pub fn destination_light(&self, key: &str) -> Light {
+        let selected = self.targets.iter().any(|t| t == key);
+        match self.refused.get(key) {
+            _ if !selected && self.failed.contains(key) => Light::Failed,
+            _ if !selected && self.needs_password.contains(key) => Light::Password,
+            _ if !selected && self.needs_pin.contains(key) => Light::Pin,
+            Some(_) if !selected => Light::Blocked,
+            _ if selected && key.starts_with("cast:") && !self.cast_playing.contains(key) => Light::Connecting,
+            _ if selected => Light::On,
+            _ => Light::Off,
+        }
+    }
+
+    /// Devices the screen can be mirrored to.
+    pub fn tvs(&self) -> Vec<&AirPlaySink> {
+        self.devices.iter().filter(|d| crate::airplay_video::can_mirror_to(d)).collect()
+    }
+
+    /// The status light of a mirroring target.
+    pub fn tv_light(&self, node: &str) -> Light {
+        match &self.mirroring {
+            Some((n, true)) if n == node => Light::On,
+            Some((n, false)) if n == node => Light::Connecting,
+            _ if self.mirror_failed.as_deref() == Some(node) => Light::Failed,
+            // (Audio "refused" doesn't apply: video uses pairing.)
+            _ if self.unpaired_tvs.contains(node) && self.needs_password.contains(node) => Light::Password,
+            _ if self.unpaired_tvs.contains(node) => Light::Pin,
+            _ => Light::Off,
+        }
+    }
+
+    /// What clicking a mirroring target does: stop, or start mirroring.
+    pub fn mirror_command(&self, node: &str) -> Command {
+        if matches!(self.tv_light(node), Light::On | Light::Connecting) {
+            Command::StopMirror
+        } else {
+            Command::MirrorTo(node.to_string())
+        }
+    }
+
+    /// The receiver's status line.
+    pub fn receiver_status(&self) -> String {
+        if let Some(err) = &self.receiver_error {
+            format!("\u{26a0}\u{fe0f} {err}")
+        } else if let Some(c) = &self.client {
+            c.clone()
+        } else if self.receiver_on {
+            "Waiting for an iPad, iPhone or Android app…".into()
+        } else {
+            "Off. Turn it on to let iPads, iPhones and Android apps play here".into()
+        }
+    }
+
     pub fn destinations(&self) -> Vec<(String, &'static str, String)> {
         let mut d: Vec<_> = self
             .devices
@@ -119,8 +179,8 @@ fn action(text: impl Into<String>, icon: &str, c: Command) -> MenuItem<Tray> {
 }
 
 /// Status light shown at the start of a destination's label.
-#[derive(Clone, Copy, PartialEq)]
-enum Light {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Light {
     Off,
     Connecting,
     On,
@@ -135,7 +195,7 @@ enum Light {
 }
 
 impl Light {
-    fn glyph(self) -> &'static str {
+    pub fn glyph(self) -> &'static str {
         match self {
             Light::On => "🟢",
             Light::Connecting => "🟡",
@@ -184,6 +244,11 @@ fn check_icon(text: impl Into<String>, icon: &str, checked: bool, c: Command) ->
 }
 
 impl ksni::Tray for Tray {
+    /// Left-click on the icon opens the window.
+    fn activate(&mut self, _x: i32, _y: i32) {
+        self.send(Command::ShowWindow);
+    }
+
     fn id(&self) -> String {
         "airway".into()
     }
@@ -225,7 +290,7 @@ impl ksni::Tray for Tray {
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
         let v = &self.view;
-        let mut m = vec![];
+        let mut m = vec![action("Open Airway", "window-new-symbolic", Command::ShowWindow), MenuItem::Separator];
         if !v.issues.is_empty() {
             // 🛑 for firewall blocks (things can't work until fixed, and
             // "Fix firewall…" below fixes them); ⚠️ for everything else.
@@ -249,16 +314,7 @@ impl ksni::Tray for Tray {
         m.push(destination("This computer".into(), "computer-symbolic", local, Command::StopSharing));
         let dests = v.destinations();
         let item = |(name, icon, key): (String, &'static str, String)| {
-            let selected = v.targets.contains(&key);
-            let (light, name) = match v.refused.get(&key) {
-                _ if !selected && v.failed.contains(&key) => (Light::Failed, name),
-                _ if !selected && v.needs_password.contains(&key) => (Light::Password, name),
-                _ if !selected && v.needs_pin.contains(&key) => (Light::Pin, name),
-                Some(_) if !selected => (Light::Blocked, name),
-                _ if selected && key.starts_with("cast:") && !v.cast_playing.contains(&key) => (Light::Connecting, name),
-                _ if selected => (Light::On, name),
-                _ => (Light::Off, name),
-            };
+            let light = v.destination_light(&key);
             destination(name, icon, light, Command::ToggleTarget(key))
         };
         if v.group_destinations {
@@ -281,25 +337,13 @@ impl ksni::Tray for Tray {
             m.push(label(format!("    \u{26a0}\u{fe0f} {err}")));
         }
         // Screen mirroring to Apple TVs.
-        let tvs: Vec<_> = v.devices.iter().filter(|d| crate::airplay_video::can_mirror_to(d)).collect();
+        let tvs = v.tvs();
         if !tvs.is_empty() {
             m.push(MenuItem::Separator);
             m.push(StandardItem { label: "Mirror screen to".into(), icon_name: "video-display-symbolic".into(), enabled: false, ..Default::default() }.into());
             for d in tvs {
-                let light = match &v.mirroring {
-                    Some((n, true)) if *n == d.node => Light::On,
-                    Some((n, false)) if *n == d.node => Light::Connecting,
-                    _ if v.mirror_failed.as_deref() == Some(d.node.as_str()) => Light::Failed,
-                    // (Audio "refused" doesn't apply: video uses pairing.)
-                    _ if v.unpaired_tvs.contains(&d.node) && v.needs_password.contains(&d.node) => Light::Password,
-                    _ if v.unpaired_tvs.contains(&d.node) => Light::Pin,
-                    _ => Light::Off,
-                };
-                let cmd = if matches!(light, Light::On | Light::Connecting) {
-                    Command::StopMirror
-                } else {
-                    Command::MirrorTo(d.node.clone())
-                };
+                let light = v.tv_light(&d.node);
+                let cmd = v.mirror_command(&d.node);
                 m.push(
                     StandardItem {
                         label: format!("{}  {}", light.glyph(), d.label),

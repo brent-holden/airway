@@ -114,7 +114,7 @@ fn set_autostart(on: bool) -> Result<()> {
             &p,
             format!(
                 "[Desktop Entry]\nType=Application\nName=Airway\nComment=AirPlay sender and receiver\n\
-                 Exec={exec}\nIcon={APP_ID}\nX-GNOME-Autostart-enabled=true\n"
+                 Exec={exec} --background\nIcon={APP_ID}\nX-GNOME-Autostart-enabled=true\n"
             ),
         )?;
     } else if p.exists() {
@@ -169,6 +169,8 @@ struct Controller {
     prompts_tx: mpsc::UnboundedSender<receiver::access::Prompt>,
     /// Questions waiting on a notification button: id -> answer, asked at.
     asking: std::collections::HashMap<u32, (tokio::sync::oneshot::Sender<receiver::access::Decision>, std::time::Instant)>,
+    /// The view last sent to the window.
+    ui_view: std::sync::Mutex<String>,
     /// The network (interface/gateway) last seen, to notice moves.
     network: Option<String>,
     /// The network changed since Airway started.
@@ -329,6 +331,62 @@ impl Controller {
                     self.view.audio_error = Some(format!("{name}: {r}"));
                 }
             }
+            CastEvent::Volume { id, level } => {
+                let covered = self.cast_cover.get(&id).cloned().unwrap_or_else(|| vec![id.clone()]);
+                for c in covered {
+                    self.view.volumes.insert(tray::cast_key(&c), level);
+                }
+            }
+        }
+    }
+
+    /// The PipeWire sink audio for an AirPlay destination goes to: an Apple
+    /// TV's own sink, a password speaker's sink, or the speaker's sink.
+    fn airplay_sink(&self, node: &str) -> String {
+        if let Some(s) = self.ap2.get(node) {
+            return s.sink.clone();
+        }
+        if let Some(s) = self.pw_sinks.get(node) {
+            return s.node.clone();
+        }
+        node.to_string()
+    }
+
+    /// Sets a destination's volume: a Chromecast's own volume, or the
+    /// PipeWire volume of an AirPlay destination's sink (which PipeWire
+    /// passes on to AirPlay speakers, and applies to an Apple TV's audio).
+    async fn set_volume(&mut self, key: &str, level: f64) {
+        let level = level.clamp(0.0, 1.0);
+        if let Some(id) = key.strip_prefix("cast:") {
+            // The session that covers this Chromecast (a group plays as one).
+            let session = self.cast_cover.iter().find(|(_, m)| m.iter().any(|x| x == id)).map(|(s, _)| s.clone()).unwrap_or_else(|| id.to_string());
+            self.cast.set_volume(&session, level);
+            let covered = self.cast_cover.get(&session).cloned().unwrap_or_else(|| vec![id.to_string()]);
+            for c in covered {
+                self.view.volumes.insert(tray::cast_key(&c), level);
+            }
+        } else {
+            let sink = self.airplay_sink(key);
+            let pct = format!("{}%", (level * 100.0).round() as u32);
+            if let Err(e) = audio_out::pactl(&["set-sink-volume", &sink, &pct]).await {
+                log::warn!("volume of {sink}: {e:#}");
+            }
+            self.view.volumes.insert(key.to_string(), level);
+        }
+    }
+
+    /// Reads the AirPlay destinations' volumes back (they change with the
+    /// volume keys too). Chromecasts report theirs themselves.
+    async fn refresh_volumes(&mut self) {
+        let targets = self.view.targets.clone();
+        self.view.volumes.retain(|k, _| targets.contains(k));
+        for t in targets.iter().filter(|t| !t.starts_with("cast:")) {
+            let sink = self.airplay_sink(t);
+            if let Ok(out) = audio_out::pactl(&["get-sink-volume", &sink]).await {
+                if let Some(v) = audio_out::parse_volume(&out) {
+                    self.view.volumes.insert(t.clone(), v);
+                }
+            }
         }
     }
 
@@ -336,6 +394,17 @@ impl Controller {
         if let Some(t) = &self.tray {
             let v = self.view.clone();
             t.update(move |tray| tray.view = v).await;
+        }
+        // The window, when something changed.
+        let shown = format!("{:?}", self.view);
+        let changed = {
+            let mut last = self.ui_view.lock().unwrap();
+            let c = *last != shown;
+            *last = shown;
+            c
+        };
+        if changed {
+            let _ = self.ui.send(UiRequest::View(Box::new(self.view.clone()))).await;
         }
     }
 
@@ -633,6 +702,10 @@ impl Controller {
                     log::error!("autostart: {e:#}");
                 }
                 self.view.autostart = autostart_path().exists();
+            }
+            Command::SetVolume(key, level) => self.set_volume(&key, level).await,
+            Command::ShowWindow => {
+                let _ = self.ui.send(UiRequest::ShowWindow).await;
             }
             Command::Refresh => {
                 self.probe_airplay().await;
@@ -1268,6 +1341,7 @@ async fn controller(
         fw_note: 0,
         prompts_tx,
         asking: Default::default(),
+        ui_view: Default::default(),
         network: None,
         network_changed: false,
     };
@@ -1340,9 +1414,10 @@ async fn controller(
 
     match (Tray { view: c.view.clone(), cmd: cmd_tx.clone() }).spawn().await {
         Ok(h) => c.tray = Some(h),
-        Err(e) => log::error!(
-            "no tray host available ({e}). On GNOME, enable the \"AppIndicator and KStatusNotifierItem Support\" extension."
-        ),
+        Err(e) => {
+            log::warn!("no tray host available ({e}); using the Airway window. On GNOME, the \"AppIndicator and KStatusNotifierItem Support\" extension adds the tray icon.");
+            let _ = c.ui.send(UiRequest::ShowWindow).await;
+        }
     }
 
     let mut tick = tokio::time::interval(std::time::Duration::from_secs(10));
@@ -1354,7 +1429,11 @@ async fn controller(
     loop {
         tokio::select! {
             Some(cmd) = cmd_rx.recv() => {
+                let volume_change = matches!(cmd, Command::SetVolume(..));
                 if !c.command(cmd).await { break; }
+                if !volume_change {
+                    c.refresh_volumes().await;
+                }
             }
             Some(ev) = events_rx.recv() => c.event(ev).await,
             Some(a) = media_rx.recv() => {
@@ -1380,6 +1459,7 @@ async fn controller(
                 }
             }
             _ = tick.tick() => {
+                c.refresh_volumes().await;
                 // Moved to another network: the firewall rules (LAN-only)
                 // and discovery need a fresh look straight away.
                 let net = c.network_key().await;
@@ -1474,8 +1554,10 @@ fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rt = tokio::runtime::Runtime::new()?;
+    // Started at login: stay in the tray until asked for the window.
+    let background = args.first().map(String::as_str) == Some("--background");
     match args.first().map(String::as_str) {
-        None => {}
+        None | Some("--background") => {}
         Some("speakers") => return rt.block_on(print_speakers()),
         Some("--version") => {
             println!("airway {}", env!("CARGO_PKG_VERSION"));
@@ -1483,7 +1565,8 @@ fn main() -> Result<()> {
         }
         Some(_) => {
             println!(
-                "Usage: airway            run the tray daemon\n       \
+                "Usage: airway            run Airway (or open its window if it's running)\n       \
+                 airway --background   run without opening the window\n       \
                  airway speakers   list AirPlay and Chromecast speakers\n\n\
                  Config: {}",
                 config::config_dir().join("config.json").display()
@@ -1494,19 +1577,30 @@ fn main() -> Result<()> {
 
     gstreamer::init()?;
     icons::install();
-    let app = gtk::Application::builder()
-        .application_id(APP_ID)
-        .flags(gtk::gio::ApplicationFlags::NON_UNIQUE)
-        .build();
+    // One instance: launching Airway again (from the app grid) opens the
+    // running one's window.
+    let app = gtk::Application::builder().application_id(APP_ID).build();
     let (ui_tx, ui_rx) = async_channel::unbounded::<UiRequest>();
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
     let ctl_cmd_tx = cmd_tx.clone();
 
     let hold = std::cell::RefCell::new(None);
     let started = std::cell::Cell::new(false);
+    // The controller only runs in the first instance (a second launch just
+    // activates it and exits).
+    let ctl = std::cell::RefCell::new(Some((ctl_cmd_tx, cmd_rx, ui_tx.clone())));
+    let rt_handle = rt.handle().clone();
+    let show_tx = ui_tx.clone();
     app.connect_activate(move |app| {
         if started.replace(true) {
+            let _ = show_tx.try_send(UiRequest::ShowWindow);
             return;
+        }
+        if let Some((a, b, c)) = ctl.borrow_mut().take() {
+            rt_handle.spawn(controller(a, b, c));
+        }
+        if !background {
+            let _ = show_tx.try_send(UiRequest::ShowWindow);
         }
         *hold.borrow_mut() = Some(app.hold());
         let app = app.clone();
@@ -1516,6 +1610,8 @@ fn main() -> Result<()> {
             // The open window and who opened it (an AirPlay connection or
             // the DLNA renderer).
             let mut window: Option<(u64, video::VideoWindow)> = None;
+            let mut app_window: Option<std::rc::Rc<airway::app_window::AppWindow>> = None;
+            let mut last_view: Option<tray::View> = None;
             let close = |w: &mut Option<(u64, video::VideoWindow)>| {
                 if let Some((_, w)) = w.take() {
                     w.close();
@@ -1636,6 +1732,19 @@ fn main() -> Result<()> {
                             }
                         });
                     }
+                    UiRequest::ShowWindow => {
+                        let w = app_window.get_or_insert_with(|| airway::app_window::AppWindow::new(&app, cmd_tx.clone()));
+                        if let Some(v) = &last_view {
+                            w.update(v);
+                        }
+                        w.present();
+                    }
+                    UiRequest::View(v) => {
+                        if let Some(w) = &app_window {
+                            w.update(&v);
+                        }
+                        last_view = Some(*v);
+                    }
                     UiRequest::Quit => break,
                 }
             }
@@ -1644,7 +1753,6 @@ fn main() -> Result<()> {
         });
     });
 
-    rt.spawn(controller(ctl_cmd_tx, cmd_rx, ui_tx));
     let _ = app.run_with_args(&[] as &[&str]);
     rt.shutdown_timeout(std::time::Duration::from_secs(2));
     Ok(())

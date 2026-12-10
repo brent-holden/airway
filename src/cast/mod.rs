@@ -24,11 +24,14 @@ pub enum CastEvent {
     Playing { id: String },
     /// The session ended: failure, or another app took over the device.
     Ended { id: String, name: String, reason: Option<String> },
+    /// The device's volume (0.0-1.0), as it reports it.
+    Volume { id: String, level: f64 },
 }
 
 struct Session {
     device: CastDevice,
     stop: Option<oneshot::Sender<()>>,
+    volume: mpsc::UnboundedSender<f64>,
     task: JoinHandle<()>,
 }
 
@@ -70,8 +73,9 @@ impl CastManager {
             let hub = streamer.hub.clone();
             log::debug!("stream URL for {}: {url}", dev.name);
             let (stop_tx, stop_rx) = oneshot::channel();
-            let task = tokio::spawn(run_session(dev.clone(), url, self.events.clone(), stop_rx, hub));
-            self.sessions.insert(dev.id.clone(), Session { device: dev.clone(), stop: Some(stop_tx), task });
+            let (vol_tx, vol_rx) = mpsc::unbounded_channel();
+            let task = tokio::spawn(run_session(dev.clone(), url, self.events.clone(), stop_rx, vol_rx, hub));
+            self.sessions.insert(dev.id.clone(), Session { device: dev.clone(), stop: Some(stop_tx), volume: vol_tx, task });
         }
         if self.sessions.is_empty() {
             if let Some(s) = self.streamer.take() {
@@ -79,6 +83,13 @@ impl CastManager {
             }
         }
         Ok(())
+    }
+
+    /// Sets a casting device's volume (0.0-1.0).
+    pub fn set_volume(&self, id: &str, level: f64) {
+        if let Some(s) = self.sessions.get(id) {
+            let _ = s.volume.send(level.clamp(0.0, 1.0));
+        }
     }
 
     /// Forget a session that ended on its own.
@@ -114,9 +125,10 @@ async fn run_session(
     url: String,
     events: mpsc::UnboundedSender<CastEvent>,
     stop: oneshot::Receiver<()>,
+    volume: mpsc::UnboundedReceiver<f64>,
     hub: std::sync::Arc<stream::SyncHub>,
 ) {
-    let reason = match session(&dev, &url, &events, stop, &hub).await {
+    let reason = match session(&dev, &url, &events, stop, volume, &hub).await {
         Ok(None) => return, // we stopped it
         Ok(Some(r)) => Some(r),
         Err(e) => Some(format!("{e:#}")),
@@ -134,6 +146,7 @@ async fn session(
     url: &str,
     events: &mpsc::UnboundedSender<CastEvent>,
     mut stop: oneshot::Receiver<()>,
+    mut volume: mpsc::UnboundedReceiver<f64>,
     hub: &stream::SyncHub,
 ) -> Result<Option<String>> {
     let addr = SocketAddr::new(dev.addr, dev.port);
@@ -167,6 +180,9 @@ async fn session(
                 log::info!("stopped casting to {}", dev.name);
                 return Ok(None);
             }
+            Some(level) = volume.recv() => {
+                w.send(SENDER, "receiver-0", NS_RECEIVER, &json!({"type": "SET_VOLUME", "volume": {"level": level}, "requestId": next_req()})).await?;
+            }
             _ = position.tick(), if playing => {
                 if let (Some(tid), Some(ms)) = (&transport, media_session) {
                     w.send(SENDER, tid, NS_MEDIA, &json!({"type": "GET_STATUS", "requestId": next_req(), "mediaSessionId": ms})).await?;
@@ -190,6 +206,9 @@ async fn session(
                         w.send(SENDER, &msg.source, NS_HEARTBEAT, &json!({"type": "PONG"})).await?;
                     }
                     (NS_RECEIVER, "RECEIVER_STATUS") => {
+                        if let Some(level) = j["status"]["volume"]["level"].as_f64() {
+                            let _ = events.send(CastEvent::Volume { id: dev.id.clone(), level });
+                        }
                         let apps = j["status"]["applications"].as_array().cloned().unwrap_or_default();
                         let ours = apps.iter().find(|a| a["appId"] == DEFAULT_MEDIA_RECEIVER);
                         match ours {
