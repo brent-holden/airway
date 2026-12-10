@@ -8,8 +8,8 @@
 //! (volume, mute) and ConnectionManager (what formats we take). It can also
 //! subscribe to state changes (GENA), which we push to its callback URL.
 //!
-//! DLNA has no authentication, so the renderer only runs while no receiver
-//! PIN is set (see `receiver::Receiver::start`).
+//! DLNA has no authentication, so a controller needs the user's OK before
+//! its first playback (`receiver::access`).
 
 pub mod ssdp;
 pub mod xml;
