@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the Ubuntu package (dist/airway_<version>-1~ubuntu<release>_amd64.deb)
+# Builds the Ubuntu package (dist/airway_<version>-1ubuntu<release>_amd64.deb)
 # inside a clean Ubuntu container, so it links against Ubuntu's libraries.
 #
 #   packaging/build-deb.sh                build for Ubuntu 26.04 LTS (also installs on 26.10)
@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 
 UBUNTU="${UBUNTU:-26.04}"
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-DEBVER="$VERSION-1~ubuntu$UBUNTU"
+DEBVER="$VERSION-1ubuntu$UBUNTU"   # no "~": GitHub renames it in asset names
 mkdir -p dist
 
 # Only what the build needs: no target/, dist/ or vendor/.

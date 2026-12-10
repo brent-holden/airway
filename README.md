@@ -36,8 +36,8 @@ The first line enables [RPM Fusion](https://rpmfusion.org/Configuration), which 
 For Ubuntu 26.04 LTS and 26.10:
 
 ```sh
-wget https://github.com/brent-holden/airway/releases/download/v0.7/airway_0.7.1-1~ubuntu26.04_amd64.deb
-sudo apt install ./airway_0.7.1-1~ubuntu26.04_amd64.deb
+wget https://github.com/brent-holden/airway/releases/download/v0.7/airway_0.7.1-1ubuntu26.04_amd64.deb
+sudo apt install ./airway_0.7.1-1ubuntu26.04_amd64.deb
 ```
 
 Ubuntu's own codecs cover screen mirroring, so there's nothing else to add.
