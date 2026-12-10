@@ -1,0 +1,39 @@
+# Builds Airway and runs its tests on every push and pull request, on
+# Ubuntu 26.04 with its Rust (1.93, Airway's minimum), so a dependency that
+# needs a newer compiler fails here first.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    container: docker.io/library/ubuntu:26.04
+    steps:
+      - name: Install build and test dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends \
+            build-essential pkg-config cargo rustc libssl-dev libgtk-4-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+            git ca-certificates >/dev/null
+      - uses: actions/checkout@v4
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ hashFiles('Cargo.lock') }}
+      - name: Build
+        run: cargo build --locked --all-targets
+      - name: Unit tests
+        run: cargo test --locked
+      - name: DLNA renderer end to end
+        run: cargo run --locked --example dlna_test
