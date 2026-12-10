@@ -5,6 +5,7 @@
 //!   TCP 7000  RTSP control         TCP 7100  mirror video stream
 //!   UDP 7012  audio data           UDP 7013  audio control
 //!   UDP 7011  timing (NTP-style)
+//!   TCP 7200  DLNA renderer        UDP 1900  DLNA discovery (SSDP)
 
 pub mod audio;
 pub mod crypto;
@@ -33,7 +34,8 @@ pub const TIMING_PORT: u16 = 7011;
 /// Status notifications for the tray/controller.
 #[derive(Debug, Clone)]
 pub enum ReceiverEvent {
-    ClientConnected { name: String },
+    /// Someone is using the receiver; `what` is the status line for the menu.
+    ClientConnected { what: String },
     ClientDisconnected,
     Error(String),
 }
@@ -42,16 +44,32 @@ pub enum ReceiverEvent {
 pub enum UiRequest {
     /// Open the mirror window and hand back the video pipeline's appsrc.
     OpenVideo {
+        /// Who the window is for; `CloseVideo` only closes its owner's window.
+        owner: u64,
         title: String,
         reply: oneshot::Sender<Option<gstreamer_app::AppSrc>>,
     },
-    CloseVideo,
+    /// Close the window if `owner` opened it (None: whatever is open).
+    CloseVideo { owner: Option<u64> },
     /// Open the mirror window playing a stream URL (another Airway sending
     /// its screen); replies whether it started.
     OpenUrl {
+        owner: u64,
         title: String,
         url: String,
         reply: oneshot::Sender<bool>,
+    },
+    /// Play a URL from a DLNA controller (an Android app): video in the
+    /// mirror window, a photo in it, music without a window. Replies with
+    /// the pipeline to control (pause, seek, volume). `on_end` is called on
+    /// the GTK thread at end of stream (None) or on an error (Some).
+    OpenMedia {
+        owner: u64,
+        title: String,
+        url: String,
+        kind: crate::video::MediaKind,
+        on_end: Box<dyn Fn(Option<String>) + Send>,
+        reply: oneshot::Sender<Option<gstreamer::Element>>,
     },
     /// Show the "setup needed" window.
     ShowHelp { title: String, text: String, can_fix: bool, copy: Option<String>, recheck: bool },
@@ -106,8 +124,8 @@ pub struct Shared {
     pub timing: Arc<UdpSocket>,
     pub events: mpsc::UnboundedSender<ReceiverEvent>,
     pub ui: async_channel::Sender<UiRequest>,
-    /// The connection currently streaming; a new client kicks the old one.
-    pub active: Mutex<Option<(u64, oneshot::Sender<()>)>>,
+    /// Who is using the screen; a new client kicks the old one.
+    pub floor: Arc<Floor>,
     /// Current digest-auth nonce (receiver PIN).
     pub nonce: Mutex<Option<String>>,
     /// Devices that entered the current PIN.
@@ -116,22 +134,27 @@ pub struct Shared {
     pub shutdown: tokio::sync::watch::Sender<bool>,
 }
 
-impl Shared {
-    /// Make `conn_id` the streaming connection, kicking any other.
-    pub fn claim(&self, conn_id: u64, kill: oneshot::Sender<()>) {
-        let mut a = self.active.lock().unwrap();
+/// The single "stage" both receivers share (AirPlay sessions and DLNA
+/// playback): whoever claims it kicks the previous holder.
+#[derive(Default)]
+pub struct Floor(Mutex<Option<(u64, oneshot::Sender<()>)>>);
+
+impl Floor {
+    /// Make `id` the holder, kicking any other.
+    pub fn claim(&self, id: u64, kill: oneshot::Sender<()>) {
+        let mut a = self.0.lock().unwrap();
         if let Some((old, tx)) = a.take() {
-            if old != conn_id {
+            if old != id {
                 log::info!("new client connected; dropping previous session");
                 let _ = tx.send(());
             }
         }
-        *a = Some((conn_id, kill));
+        *a = Some((id, kill));
     }
 
-    pub fn release(&self, conn_id: u64) -> bool {
-        let mut a = self.active.lock().unwrap();
-        if matches!(&*a, Some((id, _)) if *id == conn_id) {
+    pub fn release(&self, id: u64) -> bool {
+        let mut a = self.0.lock().unwrap();
+        if matches!(&*a, Some((h, _)) if *h == id) {
             *a = None;
             true
         } else {
@@ -139,10 +162,30 @@ impl Shared {
         }
     }
 
-    pub fn kick_active(&self) {
-        if let Some((_, tx)) = self.active.lock().unwrap().take() {
+    pub fn kick(&self) {
+        if let Some((_, tx)) = self.0.lock().unwrap().take() {
             let _ = tx.send(());
         }
+    }
+
+    /// Nobody holds it (e.g. after the user clicked Disconnect).
+    pub fn is_free(&self) -> bool {
+        self.0.lock().unwrap().is_none()
+    }
+}
+
+impl Shared {
+    /// Make `conn_id` the streaming connection, kicking any other.
+    pub fn claim(&self, conn_id: u64, kill: oneshot::Sender<()>) {
+        self.floor.claim(conn_id, kill)
+    }
+
+    pub fn release(&self, conn_id: u64) -> bool {
+        self.floor.release(conn_id)
+    }
+
+    pub fn kick_active(&self) {
+        self.floor.kick()
     }
 }
 
@@ -150,6 +193,9 @@ pub struct Receiver {
     shared: Arc<Shared>,
     accept_task: JoinHandle<()>,
     adv_task: JoinHandle<()>,
+    /// DLNA renderer for Android apps; off while a receiver PIN is set,
+    /// since DLNA has no way to ask for one.
+    _dlna: Option<crate::dlna::Renderer>,
 }
 
 /// Stable, locally-administered pseudo MAC used as the AirPlay device id.
@@ -204,7 +250,7 @@ impl Receiver {
             timing: bind_udp(TIMING_PORT).await?,
             events,
             ui,
-            active: Mutex::new(None),
+            floor: Arc::new(Floor::default()),
             nonce: Mutex::new(None),
             pin_clients: Mutex::new(settings.pin.as_deref().map(pin_pairing::Registry::load)),
             shutdown: tokio::sync::watch::channel(false).0,
@@ -240,7 +286,22 @@ impl Receiver {
             }
         });
 
-        Ok(Self { shared, accept_task, adv_task })
+        let dlna = match &settings.pin {
+            Some(_) => {
+                log::info!("DLNA renderer off: a receiver PIN is set");
+                None
+            }
+            None => match crate::dlna::Renderer::start(&settings.name, shared.floor.clone(), shared.events.clone(), shared.ui.clone()).await {
+                Ok(r) => Some(r),
+                Err(e) => {
+                    log::error!("DLNA renderer: {e:#}");
+                    let _ = shared.events.send(ReceiverEvent::Error(format!("Android (DLNA) unavailable: {e:#}")));
+                    None
+                }
+            },
+        };
+
+        Ok(Self { shared, accept_task, adv_task, _dlna: dlna })
     }
 
     /// Drop the connected sender, if any (e.g. user closed the window).

@@ -4,7 +4,8 @@ AirPlay and Chromecast for your Linux desktop. Airway is a tray app that lets yo
 
 - **play your desktop audio** on AirPlay speakers, Apple TVs and Chromecasts, one at a time or several at once;
 - **mirror your screen**, or a single window, **to an Apple TV or another computer running Airway**, with sound;
-- **show an iPad or iPhone's screen** on your computer.
+- **show an iPad or iPhone's screen** on your computer;
+- **play videos, music and photos from Android apps** on your computer, over DLNA.
 
 Tested with Apple TVs on tvOS 26 and 27, and iOS 27.
 
@@ -16,8 +17,8 @@ The Flatpak works on any distribution and brings its own video codecs, so there'
 
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-wget https://github.com/brent-holden/airway/releases/download/v0.7/airway-0.7.1.flatpak
-flatpak install --user airway-0.7.1.flatpak
+wget https://github.com/brent-holden/airway/releases/download/v0.8/airway-0.8.0.flatpak
+flatpak install --user airway-0.8.0.flatpak
 ```
 
 Flatpak can't install a bundle straight from a URL, so it's downloaded first. To update, do the same with the new release.
@@ -26,7 +27,7 @@ Flatpak can't install a bundle straight from a URL, so it's downloaded first. To
 
 ```sh
 sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
-sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.7/airway-0.7.1-1.fc45.x86_64.rpm
+sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.8/airway-0.8.0-1.fc45.x86_64.rpm
 ```
 
 The first line enables [RPM Fusion](https://rpmfusion.org/Configuration), which screen mirroring needs for its video codecs. Audio works without it.
@@ -36,8 +37,8 @@ The first line enables [RPM Fusion](https://rpmfusion.org/Configuration), which 
 For Ubuntu 26.04 LTS and 26.10:
 
 ```sh
-wget https://github.com/brent-holden/airway/releases/download/v0.7/airway_0.7.1-1ubuntu26.04_amd64.deb
-sudo apt install ./airway_0.7.1-1ubuntu26.04_amd64.deb
+wget https://github.com/brent-holden/airway/releases/download/v0.8/airway_0.8.0-1ubuntu26.04_amd64.deb
+sudo apt install ./airway_0.8.0-1ubuntu26.04_amd64.deb
 ```
 
 Ubuntu's own codecs cover screen mirroring, so there's nothing else to add.
@@ -65,7 +66,12 @@ Everything happens in the tray menu.
 
 **Mirror screen to.** Pick an Apple TV, or another computer running Airway with its receiver on, then choose your screen or a window in GNOME's sharing dialog. Your desktop sound goes with it. Click it again to stop. If the other computer has a receiver PIN, Airway asks for it once.
 
-**AirPlay receiver.** Turn it on, then pick **Airway** under *Screen Mirroring* on your iPad or iPhone. Its screen appears in a window: double-click or press <kbd>F11</kbd> for full screen. To require a code, set **Settings → Receiver PIN**.
+**Receiver.** Turn it on, then pick **Airway** under *Screen Mirroring* on your iPad or iPhone. Its screen appears in a window: double-click or press <kbd>F11</kbd> for full screen. To require a code, set **Settings → Receiver PIN**.
+
+**Android.** With the receiver on, Airway is also a DLNA media renderer. Android apps that send to DLNA or UPnP devices, such as BubbleUPnP, Web Video Caster and LocalCast, list it under the receiver's name. They can play your phone's own videos, music and photos, and web videos. Videos open in the same window as mirroring, photos stay on screen until the app moves on, and music plays without a window. The app controls play, pause, seeking and volume; **Disconnect** in the menu stops it.
+
+- Android's own *Cast* button and screen mirroring use Google Cast, which only Google-certified devices can receive, so they won't list Airway. YouTube and Netflix also only cast that way.
+- DLNA can't ask for a code, so it's off while a receiver PIN is set.
 
 **Settings** also let you rename the receiver, group devices by type, remember where audio was playing, and start Airway at login. The device list refreshes itself every 30 seconds; **Refresh devices** does it straight away.
 
@@ -88,6 +94,7 @@ Airway checks for common problems itself and lists them at the top of the tray m
 | An Apple device says *403 Forbidden* | Apple devices on version 27 only accept paired senders. Apple TVs work once paired (click them); HomePods and Macs on 27 aren't supported yet. On older versions, set *Allow Access* to *Anyone on the Same Network*. |
 | An iPad's mirrored screen is garbled | The RPM needs RPM Fusion's H.264 decoder: `sudo dnf install libavcodec-freeworld`. |
 | The iPad doesn't list Airway | Check that the receiver is on (🟢) and the iPad is on the same network. |
+| An Android app doesn't list Airway | Check that the receiver is on (🟢), no receiver PIN is set, and the firewall allows the receiver (the top of the menu says if not). Some apps only search when opened: reopen the app. |
 | An Apple TV says "too many attempts" | Wait a minute or two and try pairing again. |
 | Mirroring to another computer fails with a timeout | Its firewall blocks the receiver: on that computer, click **❗ Fix firewall…** in Airway. |
 

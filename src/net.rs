@@ -8,6 +8,9 @@ pub struct IfAddr {
     pub iface: String,
     pub addr: IpAddr,
     pub prefix: u8,
+    /// Up, multicast-capable and not point-to-point (so not a VPN tunnel):
+    /// somewhere LAN discovery (SSDP) can be announced.
+    pub lan_multicast: bool,
 }
 
 /// All interface addresses.
@@ -26,20 +29,22 @@ pub fn addresses() -> Vec<IfAddr> {
                 continue;
             }
             let name = std::ffi::CStr::from_ptr(ifa.ifa_name).to_string_lossy().into_owned();
+            let f = ifa.ifa_flags as libc::c_int;
+            let lan_multicast = f & libc::IFF_UP != 0 && f & libc::IFF_MULTICAST != 0 && f & (libc::IFF_POINTOPOINT | libc::IFF_LOOPBACK) == 0;
             match (*ifa.ifa_addr).sa_family as i32 {
                 libc::AF_INET => {
                     let a = &*(ifa.ifa_addr as *const libc::sockaddr_in);
                     let m = &*(ifa.ifa_netmask as *const libc::sockaddr_in);
                     let addr = Ipv4Addr::from(u32::from_be(a.sin_addr.s_addr));
                     let prefix = u32::from_be(m.sin_addr.s_addr).count_ones() as u8;
-                    out.push(IfAddr { iface: name, addr: addr.into(), prefix });
+                    out.push(IfAddr { iface: name, addr: addr.into(), prefix, lan_multicast });
                 }
                 libc::AF_INET6 => {
                     let a = &*(ifa.ifa_addr as *const libc::sockaddr_in6);
                     let m = &*(ifa.ifa_netmask as *const libc::sockaddr_in6);
                     let addr = Ipv6Addr::from(a.sin6_addr.s6_addr);
                     let prefix = u128::from_be_bytes(m.sin6_addr.s6_addr).count_ones() as u8;
-                    out.push(IfAddr { iface: name, addr: addr.into(), prefix });
+                    out.push(IfAddr { iface: name, addr: addr.into(), prefix, lan_multicast });
                 }
                 _ => {}
             }

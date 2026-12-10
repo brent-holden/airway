@@ -13,6 +13,7 @@
       <li>Play to several speakers at once, mixing AirPlay and Chromecast</li>
       <li>Mirror your screen or a single window to an Apple TV or another computer running Airway, with sound</li>
       <li>Act as an AirPlay screen-mirroring receiver for iPad and iPhone</li>
+      <li>Play videos, music and photos from Android apps over DLNA</li>
     </ul>
   </description>
   <developer id="io.github.brent_holden">
@@ -32,9 +33,13 @@
     <keyword>AirPlay</keyword>
     <keyword>Chromecast</keyword>
     <keyword>mirroring</keyword>
+    <keyword>DLNA</keyword>
   </keywords>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.8.0" date="2026-12-10">
+      <description><p>Play videos, music and photos from Android apps: the receiver is now also a DLNA media renderer.</p></description>
+    </release>
     <release version="0.7.1" date="2026-12-10">
       <description><p>Available as an Ubuntu package for Ubuntu 26.04 LTS and 26.10.</p></description>
     </release>

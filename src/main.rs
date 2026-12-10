@@ -200,7 +200,7 @@ impl Controller {
         self.receiver = None;
         self.view.receiver_on = false;
         self.view.client = None;
-        let _ = self.ui.try_send(UiRequest::CloseVideo);
+        let _ = self.ui.try_send(UiRequest::CloseVideo { owner: None });
     }
 
     async fn refresh_devices(&mut self) {
@@ -1088,7 +1088,7 @@ impl Controller {
 
     fn event(&mut self, e: ReceiverEvent) {
         match e {
-            ReceiverEvent::ClientConnected { name } => self.view.client = Some(name),
+            ReceiverEvent::ClientConnected { what } => self.view.client = Some(what),
             ReceiverEvent::ClientDisconnected => self.view.client = None,
             ReceiverEvent::Error(msg) => self.view.receiver_error = Some(msg),
         }
@@ -1336,20 +1336,28 @@ fn main() -> Result<()> {
         let ui_rx = ui_rx.clone();
         let cmd_tx = cmd_tx.clone();
         glib::spawn_future_local(async move {
-            let mut window: Option<video::VideoWindow> = None;
+            // The open window and who opened it (an AirPlay connection or
+            // the DLNA renderer).
+            let mut window: Option<(u64, video::VideoWindow)> = None;
+            let close = |w: &mut Option<(u64, video::VideoWindow)>| {
+                if let Some((_, w)) = w.take() {
+                    w.close();
+                }
+            };
             while let Ok(req) = ui_rx.recv().await {
+                let disconnect = {
+                    let tx = cmd_tx.clone();
+                    move || {
+                        let _ = tx.send(Command::DisconnectClient);
+                    }
+                };
                 match req {
-                    UiRequest::OpenVideo { title, reply } => {
-                        if let Some(w) = window.take() {
-                            w.close();
-                        }
+                    UiRequest::OpenVideo { owner, title, reply } => {
+                        close(&mut window);
                         let cfg = Config::load();
-                        let tx = cmd_tx.clone();
-                        match video::VideoWindow::open(&app, &title, cfg.fullscreen, cfg.latency_ms, move || {
-                            let _ = tx.send(Command::DisconnectClient);
-                        }) {
+                        match video::VideoWindow::open(&app, &title, cfg.fullscreen, cfg.latency_ms, disconnect) {
                             Ok((w, src)) => {
-                                window = Some(w);
+                                window = Some((owner, w));
                                 let _ = reply.send(Some(src));
                             }
                             Err(e) => {
@@ -1358,17 +1366,12 @@ fn main() -> Result<()> {
                             }
                         }
                     }
-                    UiRequest::OpenUrl { title, url, reply } => {
-                        if let Some(w) = window.take() {
-                            w.close();
-                        }
+                    UiRequest::OpenUrl { owner, title, url, reply } => {
+                        close(&mut window);
                         let cfg = Config::load();
-                        let tx = cmd_tx.clone();
-                        match video::VideoWindow::open_url(&app, &title, &url, cfg.fullscreen, move || {
-                            let _ = tx.send(Command::DisconnectClient);
-                        }) {
+                        match video::VideoWindow::open_url(&app, &title, &url, cfg.fullscreen, disconnect) {
                             Ok(w) => {
-                                window = Some(w);
+                                window = Some((owner, w));
                                 let _ = reply.send(true);
                             }
                             Err(e) => {
@@ -1377,9 +1380,23 @@ fn main() -> Result<()> {
                             }
                         }
                     }
-                    UiRequest::CloseVideo => {
-                        if let Some(w) = window.take() {
-                            w.close();
+                    UiRequest::OpenMedia { owner, title, url, kind, on_end, reply } => {
+                        close(&mut window);
+                        let cfg = Config::load();
+                        match video::VideoWindow::open_media(&app, &title, &url, kind, cfg.fullscreen, disconnect, on_end) {
+                            Ok((w, element)) => {
+                                window = Some((owner, w));
+                                let _ = reply.send(Some(element));
+                            }
+                            Err(e) => {
+                                log::error!("media player: {e:#}");
+                                let _ = reply.send(None);
+                            }
+                        }
+                    }
+                    UiRequest::CloseVideo { owner } => {
+                        if owner.is_none() || window.as_ref().map(|(o, _)| *o) == owner {
+                            close(&mut window);
                         }
                     }
                     UiRequest::ShowHelp { title, text, can_fix, copy, recheck } => {
@@ -1422,9 +1439,7 @@ fn main() -> Result<()> {
                     UiRequest::Quit => break,
                 }
             }
-            if let Some(w) = window.take() {
-                w.close();
-            }
+            close(&mut window);
             app.quit();
         });
     });

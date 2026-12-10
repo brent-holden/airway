@@ -128,7 +128,7 @@ impl Session {
     fn stop_mirror(&mut self) {
         if let Some(t) = self.mirror.take() {
             t.abort();
-            let _ = self.shared.ui.try_send(super::UiRequest::CloseVideo);
+            let _ = self.shared.ui.try_send(super::UiRequest::CloseVideo { owner: Some(self.id) });
         }
     }
     fn stop_audio(&mut self) {
@@ -138,7 +138,7 @@ impl Session {
     }
     fn stop_url(&mut self) {
         if std::mem::take(&mut self.url_play) {
-            let _ = self.shared.ui.try_send(super::UiRequest::CloseVideo);
+            let _ = self.shared.ui.try_send(super::UiRequest::CloseVideo { owner: Some(self.id) });
         }
     }
     fn stop_all(&mut self) {
@@ -299,7 +299,7 @@ impl Session {
         self.stop_url();
         let (tx, rx) = oneshot::channel();
         let title = format!("{name} (AirPlay)");
-        if self.shared.ui.send(super::UiRequest::OpenUrl { title, url, reply: tx }).await.is_err() || !rx.await.unwrap_or(false) {
+        if self.shared.ui.send(super::UiRequest::OpenUrl { owner: self.id, title, url, reply: tx }).await.is_err() || !rx.await.unwrap_or(false) {
             return Ok(Response::status(500, "Internal Server Error"));
         }
         self.url_play = true;
@@ -309,7 +309,7 @@ impl Session {
             self.kill_rx = Some(kill_rx);
             self.streaming = true;
             log::info!("playing the screen of {name} ({})", self.peer.ip().to_canonical());
-            let _ = self.shared.events.send(ReceiverEvent::ClientConnected { name });
+            let _ = self.shared.events.send(ReceiverEvent::ClientConnected { what: format!("Mirroring from {name}") });
         }
         Ok(Response::ok())
     }
@@ -504,7 +504,7 @@ impl Session {
                 self.shared.claim(self.id, kill_tx);
                 self.kill_rx = Some(kill_rx);
                 self.streaming = true;
-                let _ = self.shared.events.send(ReceiverEvent::ClientConnected { name });
+                let _ = self.shared.events.send(ReceiverEvent::ClientConnected { what: format!("Mirroring from {name}") });
             }
             if let Some(t) = self.ntp.take() {
                 t.abort();
@@ -531,7 +531,7 @@ impl Session {
                             .context("streamConnectionID")?;
                         self.stop_mirror();
                         let title = format!("{} — AirPlay", self.shared.settings.name);
-                        self.mirror = Some(tokio::spawn(mirror::run(self.shared.clone(), key, scid, title)));
+                        self.mirror = Some(tokio::spawn(mirror::run(self.shared.clone(), self.id, key, scid, title)));
                         r.insert("type".into(), Value::Integer(110u64.into()));
                         r.insert("dataPort".into(), Value::Integer((MIRROR_PORT as u64).into()));
                     }
@@ -713,9 +713,11 @@ pub async fn serve(shared: Arc<Shared>, sock: TcpStream, peer: SocketAddr, id: u
     }
     s.stop_all();
     if s.streaming {
-        shared.release(id);
         log::info!("client disconnected");
-        let _ = shared.events.send(ReceiverEvent::ClientDisconnected);
+        // Not when another client took over: the menu shows that one now.
+        if shared.release(id) || shared.floor.is_free() {
+            let _ = shared.events.send(ReceiverEvent::ClientDisconnected);
+        }
     }
 }
 
