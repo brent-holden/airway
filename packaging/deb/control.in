@@ -1,0 +1,18 @@
+Package: airway
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: Brent Holden <334436+brent-holden@users.noreply.github.com>
+Installed-Size: @SIZE@
+Depends: @SHLIBS@, avahi-daemon, pulseaudio-utils, pipewire-bin, gstreamer1.0-pipewire, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-libav, gstreamer1.0-gtk4, iproute2, pkexec, xdg-utils
+Recommends: gstreamer1.0-plugins-ugly, gnome-shell-extension-appindicator, ufw
+Section: sound
+Priority: optional
+Homepage: https://github.com/brent-holden/airway
+Description: AirPlay and Chromecast for your Linux desktop
+ Airway is a tray app that plays your desktop audio on AirPlay speakers,
+ Apple TVs and Chromecasts (one at a time or several at once), mirrors
+ your screen or a window to an Apple TV or another computer running
+ Airway, and shows an iPad or iPhone's screen on your computer.
+ .
+ It checks the firewall (ufw or firewalld) and offers to open its ports
+ for your local network ("airway-firewall enable").

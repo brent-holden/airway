@@ -1,0 +1,8 @@
+#!/bin/sh
+# Full removal (not an upgrade): take out Airway's firewall rules while the
+# script still exists. Never fail the removal.
+set -e
+if [ "$1" = remove ] && [ -x /usr/bin/airway-firewall ]; then
+    /usr/bin/airway-firewall disable >/dev/null 2>&1 || true
+fi
+exit 0

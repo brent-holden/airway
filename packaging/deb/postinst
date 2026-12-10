@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+# Pick up the packaged firewalld services, on systems that use firewalld.
+if [ "$1" = configure ] && command -v firewall-cmd >/dev/null 2>&1; then
+    firewall-cmd --reload --quiet >/dev/null 2>&1 || true
+fi
+exit 0

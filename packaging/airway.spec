@@ -1,7 +1,7 @@
 %global app_id io.github.brent_holden.Airway
 
 Name:           airway
-Version:        0.7.0
+Version:        0.7.1
 Release:        1%{?dist}
 # GitHub releases group each major.minor: 0.7.0, 0.7.1… are all in "v0.7".
 %global minor_ver %(echo %{version} | cut -d. -f1,2)
@@ -142,6 +142,10 @@ fi
 %{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %changelog
+* Thu Dec 10 2026 Brent Holden - 0.7.1-1
+- Ubuntu package (.deb) for Ubuntu 26.04 LTS and 26.10
+- Minimum Rust 1.93 (Ubuntu 26.04's), with compatible dependencies
+
 * Wed Dec 09 2026 Brent Holden - 0.7.0-1
 - Mirror your screen to another computer running Airway (or an old Apple
   TV 2/3): POST /play with the stream URL; the receiver plays it with

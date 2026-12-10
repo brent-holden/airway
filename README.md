@@ -16,8 +16,8 @@ The Flatpak works on any distribution and brings its own video codecs, so there'
 
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-wget https://github.com/brent-holden/airway/releases/download/v0.7/airway-0.7.0.flatpak
-flatpak install --user airway-0.7.0.flatpak
+wget https://github.com/brent-holden/airway/releases/download/v0.7/airway-0.7.1.flatpak
+flatpak install --user airway-0.7.1.flatpak
 ```
 
 Flatpak can't install a bundle straight from a URL, so it's downloaded first. To update, do the same with the new release.
@@ -26,10 +26,21 @@ Flatpak can't install a bundle straight from a URL, so it's downloaded first. To
 
 ```sh
 sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
-sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.7/airway-0.7.0-1.fc45.x86_64.rpm
+sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.7/airway-0.7.1-1.fc45.x86_64.rpm
 ```
 
 The first line enables [RPM Fusion](https://rpmfusion.org/Configuration), which screen mirroring needs for its video codecs. Audio works without it.
+
+### Ubuntu package
+
+For Ubuntu 26.04 LTS and 26.10:
+
+```sh
+wget https://github.com/brent-holden/airway/releases/download/v0.7/airway_0.7.1-1~ubuntu26.04_amd64.deb
+sudo apt install ./airway_0.7.1-1~ubuntu26.04_amd64.deb
+```
+
+Ubuntu's own codecs cover screen mirroring, so there's nothing else to add.
 
 ### First run
 
@@ -90,7 +101,7 @@ Airway checks for common problems itself and lists them at the top of the tray m
   sudo bash ~/.var/app/io.github.brent_holden.Airway/data/airway/airway-firewall disable
   flatpak uninstall --user --delete-data io.github.brent_holden.Airway
   ```
-- **RPM:** `sudo dnf remove airway`. This also removes Airway's firewall rules. Your settings stay in `~/.config/airway` and `~/.local/share/airway`.
+- **RPM:** `sudo dnf remove airway`; **Ubuntu package:** `sudo apt remove airway`. Either also removes Airway's firewall rules. Your settings stay in `~/.config/airway` and `~/.local/share/airway`.
 
 ## More
 

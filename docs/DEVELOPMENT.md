@@ -9,9 +9,11 @@ Building, packaging, how Airway works inside, and how to test it. For using Airw
 | Per-user install from a checkout (opens the firewall for your LAN) | `scripts/install.sh` (`--no-firewall`, `--uninstall`) |
 | SRPM and RPM in a clean mock chroot | `packaging/build-rpm.sh` (output in `dist/`; `--local` uses plain `rpmbuild`) |
 | Flatpak bundle | `packaging/build-flatpak.sh` |
+| Ubuntu `.deb` (built and unit-tested in an Ubuntu container, needs podman) | `packaging/build-deb.sh` (`UBUNTU=26.10` for another release) |
 | Rebuild the release SRPM for another Fedora version | `mock --rebuild airway-*.src.rpm` |
 
 - **Build dependencies:** `cargo`, `gcc`, `openssl-devel`, `gstreamer1-devel`, `gstreamer1-plugins-base-devel`, `gtk4-devel`. Packaging also needs `rpm-build`, `mock`, `cargo-rpm-macros` and `cargo-vendor-filterer`.
+- **Rust:** 1.93 or newer (`rust-version` in `Cargo.toml`, Ubuntu 26.04 LTS's version; dependencies are kept compatible with it).
 - **Runtime dependencies:** PipeWire with `pipewire-pulseaudio` and `pactl`, `avahi`, `gstreamer1-plugin-gtk4`, an AAC decoder (`fdkaacdec` or `avdec_aac`), and an H.264 High-profile decoder (see [Video codecs](REFERENCE.md#video-codecs)).
 
 ## How it works
