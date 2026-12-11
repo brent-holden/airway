@@ -513,6 +513,7 @@ mod tests {
         assert_eq!(serde_json::to_string(&Quality::Smoother).unwrap(), "\"smoother\"");
         assert_eq!(serde_json::from_str::<Quality>("\"lighter\"").unwrap(), Quality::Lighter);
         // A keyframe each second: the GOP is the frame rate.
+        gst::init().unwrap();
         assert!(encoder(60, 12000).contains("60"));
     }
 
