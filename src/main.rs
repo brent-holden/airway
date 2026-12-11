@@ -1621,7 +1621,21 @@ async fn controller(
         tokio::select! {
             Some(cmd) = cmd_rx.recv() => {
                 let volume_change = matches!(cmd, Command::SetVolume(..));
-                if !c.command(cmd).await { break; }
+                // Starting or stopping a speaker takes a moment: show it as
+                // busy straight away (the window disables its row meanwhile).
+                let busy = match &cmd {
+                    Command::ToggleTarget(k) => Some(k.clone()),
+                    _ => None,
+                };
+                if let Some(k) = &busy {
+                    c.view.pending.insert(k.clone());
+                    c.push_view().await;
+                }
+                let go_on = c.command(cmd).await;
+                if let Some(k) = &busy {
+                    c.view.pending.remove(k);
+                }
+                if !go_on { break; }
                 if !volume_change {
                     c.refresh_volumes().await;
                 }

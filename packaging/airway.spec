@@ -1,7 +1,7 @@
 %global app_id io.github.brent_holden.Airway
 
 Name:           airway
-Version:        0.15.1
+Version:        0.15.2
 Release:        1%{?dist}
 # GitHub releases group each major.minor: 0.7.0, 0.7.1… are all in "v0.7".
 %global minor_ver %(echo %{version} | cut -d. -f1,2)
@@ -143,6 +143,12 @@ fi
 %{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %changelog
+* Fri Dec 11 2026 Brent Holden - 0.15.2-1
+- A speaker row shows Connecting…/Stopping… the moment it's clicked and
+  ignores clicks until done (no more double toggles)
+- AirPlay 2 sessions log packets sent, resend requests and clock
+  corrections once a minute (diagnosing silent TVs)
+
 * Fri Dec 11 2026 Brent Holden - 0.15.1-1
 - Refresh Devices moves from the window's menu to the tray menu
 

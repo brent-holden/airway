@@ -149,7 +149,7 @@ impl AppWindow {
         no_vol.volumes.clear();
         let devices = format!(
             "{:?}{:?}",
-            (&no_vol.devices, &no_vol.casts, &no_vol.targets, &no_vol.refused, &no_vol.failed, &no_vol.needs_pin, &no_vol.needs_password, &no_vol.cast_playing),
+            (&no_vol.devices, &no_vol.casts, &no_vol.targets, &no_vol.refused, &no_vol.failed, &no_vol.needs_pin, &no_vol.needs_password, &no_vol.cast_playing, &no_vol.pending),
             (&no_vol.mirroring, &no_vol.mirror_failed, &no_vol.unpaired_tvs, &no_vol.receiver_on, &no_vol.receiver_name, &no_vol.receiver_error, &no_vol.client, &no_vol.audio_error, &no_vol.mirror_error)
         );
         if *self.device_shape.borrow() != devices {
@@ -194,6 +194,19 @@ impl AppWindow {
         row.set_activatable(true);
         let tx = self.cmd.clone();
         row.connect_activated(move |_| {
+            let _ = tx.send(c.clone());
+        });
+    }
+
+    /// Like send_on_activate, but the row goes busy the moment it's clicked
+    /// (before the controller's update arrives), so a second click can't
+    /// undo the first.
+    fn send_toggle(&self, row: &adw::ActionRow, c: Command) {
+        row.set_activatable(true);
+        let tx = self.cmd.clone();
+        row.connect_activated(move |r| {
+            r.set_sensitive(false);
+            r.add_suffix(&adw::Spinner::new());
             let _ = tx.send(c.clone());
         });
     }
@@ -243,7 +256,7 @@ impl AppWindow {
         if v.targets.is_empty() {
             local.add_suffix(&gtk::Image::from_icon_name("object-select-symbolic"));
         }
-        self.send_on_activate(&local, Command::StopSharing);
+        self.send_toggle(&local, Command::StopSharing);
         audio.add(&local);
         let dests = v.destinations();
         if dests.is_empty() {
@@ -251,18 +264,29 @@ impl AppWindow {
         }
         for (name, icon, key) in dests {
             let kind = if key.starts_with("cast:") { "Chromecast" } else { "AirPlay" };
-            let row = adw::ActionRow::builder().title(glib::markup_escape_text(&name).as_str()).subtitle(glib::markup_escape_text(&destination_subtitle(v, &key, kind)).as_str()).build();
-            row.add_prefix(&gtk::Image::from_icon_name(icon));
             let selected = v.targets.contains(&key);
-            if selected {
+            let busy = v.pending.contains(&key);
+            let subtitle = match (busy, selected) {
+                (true, true) => "Stopping…".to_string(),
+                (true, false) => "Connecting…".to_string(),
+                _ => destination_subtitle(v, &key, kind),
+            };
+            let row = adw::ActionRow::builder().title(glib::markup_escape_text(&name).as_str()).subtitle(glib::markup_escape_text(&subtitle).as_str()).build();
+            row.add_prefix(&gtk::Image::from_icon_name(icon));
+            if selected && !busy {
                 row.add_suffix(&self.volume_slider(&key, v.volumes.get(&key).copied().unwrap_or(1.0)));
             }
             match v.destination_light(&key) {
+                _ if busy => row.add_suffix(&adw::Spinner::new()),
                 Light::Connecting => row.add_suffix(&adw::Spinner::new()),
                 Light::On => row.add_suffix(&gtk::Image::from_icon_name("object-select-symbolic")),
                 _ => {}
             }
-            self.send_on_activate(&row, Command::ToggleTarget(key));
+            if busy {
+                row.set_sensitive(false);
+            } else {
+                self.send_toggle(&row, Command::ToggleTarget(key));
+            }
             audio.add(&row);
         }
         if let Some(err) = &v.audio_error {

@@ -74,6 +74,8 @@ pub struct View {
     pub network: Option<String>,
     pub interfaces: Vec<crate::net::NetIface>,
     pub airplay2_speakers: bool,
+    /// Destinations being started or stopped right now.
+    pub pending: std::collections::HashSet<String>,
     /// Destination key -> volume (0.0-1.0), for destinations being sent to.
     pub volumes: std::collections::HashMap<String, f64>,
     /// Problems found by self-diagnosis.

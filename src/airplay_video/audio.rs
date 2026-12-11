@@ -169,6 +169,11 @@ impl Ap2Sink {
         let data_sock = Arc::new(UdpSocket::bind(SocketAddr::new(base.conn.local, 0)).await?);
         data_sock.connect(SocketAddr::new(addr.ip(), data_port)).await?;
         let control = Arc::new(control);
+        // Diagnostics, logged once a minute: is audio flowing, and is the
+        // TV hearing it (it asks for lost packets again on the control port)?
+        let sent = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let resends = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let corrections = Arc::new(std::sync::atomic::AtomicU64::new(0));
 
         // Stream clock: samples on the wall-clock timeline (see wall_samples).
         // `head` is re-anchored when the first audio arrives, then kept
@@ -181,6 +186,7 @@ impl Ap2Sink {
 
         // Audio packets.
         let (h, ds) = (head.clone(), data_sock.clone());
+        let (sent_c, corr_c) = (sent.clone(), corrections.clone());
         tasks.push(tokio::spawn(async move {
             let mut pending: Vec<u8> = vec![];
             let mut seq: u16 = 0;
@@ -212,6 +218,7 @@ impl Ap2Sink {
                     if ds.send(&pkt).await.is_err() {
                         return;
                     }
+                    sent_c.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     first = false;
                     seq = seq.wrapping_add(1);
                     counter += 1;
@@ -226,6 +233,7 @@ impl Ap2Sink {
                         log::debug!("AirPlay 2 stream {:.1} ms off the wall clock; correcting", drift * 1000.0 / RATE as f64);
                         *head = (*head as i64 - drift as i64).max(start_ts as i64) as u64;
                         drift = 0.0;
+                        corr_c.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     }
                 }
             }
@@ -255,6 +263,38 @@ impl Ap2Sink {
                 }
             }));
         }
+
+        // What the TV sends back on our control port (resend requests).
+        let (cs, rs) = (control.clone(), resends.clone());
+        tasks.push(tokio::spawn(async move {
+            let mut buf = [0u8; 1500];
+            loop {
+                match cs.recv_from(&mut buf).await {
+                    Ok((n, _)) if n >= 2 && buf[1] & 0x7f == 0x55 => {
+                        rs.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    Ok(_) => {}
+                    // (An error here mustn't end the task: alive() would
+                    // then report the session as dead.)
+                    Err(_) => tokio::time::sleep(Duration::from_millis(200)).await,
+                }
+            }
+        }));
+        let name = label.to_string();
+        tasks.push(tokio::spawn(async move {
+            use std::sync::atomic::Ordering::Relaxed;
+            let mut tick = tokio::time::interval(Duration::from_secs(60));
+            tick.tick().await;
+            loop {
+                tick.tick().await;
+                log::info!(
+                    "AirPlay 2 to {name}: {} packets sent, {} resend requests from it, {} clock corrections",
+                    sent.load(Relaxed),
+                    resends.load(Relaxed),
+                    corrections.load(Relaxed)
+                );
+            }
+        }));
 
         // Feedback heartbeat keeps the session alive.
         let base = Arc::new(tokio::sync::Mutex::new(Some(base)));
