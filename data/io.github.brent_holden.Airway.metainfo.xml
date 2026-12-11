@@ -37,6 +37,9 @@
   </keywords>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.16.1" date="2026-12-11">
+      <description><p>Stopping mirroring keeps speakers you picked while mirroring playing.</p></description>
+    </release>
     <release version="0.16.0" date="2026-12-11">
       <description><p>Mirror to several TVs at once; Apple TVs with Bluetooth speakers can play audio through their video player; casting to newer Google speakers works.</p></description>
     </release>

@@ -200,6 +200,8 @@ struct Controller {
     client_note: u32,
     /// The "firewall blocks Airway" notification (0: none showing).
     fw_note: u32,
+    /// Desktop audio also goes to the mirroring stream (while mirroring).
+    mirror_audio: bool,
     /// Apple TVs playing the Chromecast stream in their video player:
     /// node -> (session, address).
     tv_streams: std::collections::HashMap<String, (session::PlaySession, std::net::IpAddr)>,
@@ -345,6 +347,10 @@ impl Controller {
                     self.view.audio_error = Some(format!("Chromecast: {e:#}"));
                 }
             }
+        }
+        // While mirroring, the TVs keep the sound alongside any speakers.
+        if self.mirror_audio {
+            sinks.push(capture::MIRROR_SINK.to_string());
         }
         let mut seen = std::collections::HashSet::new();
         sinks.retain(|s| seen.insert(s.clone()));
@@ -999,8 +1005,11 @@ impl Controller {
                 "channels=2",
             ])
             .await;
+            // The sound moves to the TVs: speakers stop (and come back when
+            // mirroring ends, unless others are picked meanwhile).
             let prev_targets = self.view.targets.clone();
-            let _ = audio_out::apply(&[capture::MIRROR_SINK.to_string()], self.cfg.local_sink.as_deref()).await;
+            self.mirror_audio = true;
+            self.set_targets(vec![]).await;
             let cap = match capture::Mirror::start(Some(cast), false, iface.as_deref().unwrap_or("")).await {
                 Ok(c) => c,
                 Err(e) => {
@@ -1136,8 +1145,12 @@ impl Controller {
         let _ = self.ui.send(UiRequest::AskPassword { node: node.to_string(), label: label.to_string(), wrong, pin }).await;
     }
 
+    /// Puts desktop audio back after mirroring: on the speakers picked
+    /// while mirroring, else on those playing before it started.
     async fn restore_after_mirror(&mut self, prev: Vec<String>) {
-        self.set_targets(prev).await;
+        self.mirror_audio = false;
+        let t = if self.view.targets.is_empty() { prev } else { self.view.targets.clone() };
+        self.set_targets(t).await;
         unload_mirror_sinks().await;
     }
 
@@ -1683,6 +1696,7 @@ async fn controller(
         prompts_tx,
         ap2_speakers: Default::default(),
         tv_streams: Default::default(),
+        mirror_audio: false,
         asking: Default::default(),
         ui_view: Default::default(),
         network: None,
