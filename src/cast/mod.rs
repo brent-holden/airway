@@ -85,10 +85,9 @@ impl CastManager {
     }
 
     async fn stop_if_unused(&mut self) {
-        if self.sessions.is_empty() && self.external == 0 {
-            if let Some(s) = self.streamer.take() {
-                s.stop().await;
-            }
+        if self.sessions.is_empty() && self.external == 0
+            && let Some(s) = self.streamer.take() {
+            s.stop().await;
         }
     }
 
@@ -122,10 +121,9 @@ impl CastManager {
 
     /// Forget a session that ended on its own.
     pub fn ended(&mut self, id: &str) {
-        if let Some(s) = self.sessions.remove(id) {
-            if let Some(st) = &self.streamer {
-                st.revoke(s.device.addr);
-            }
+        if let Some(s) = self.sessions.remove(id)
+            && let Some(st) = &self.streamer {
+            st.revoke(s.device.addr);
         }
     }
 

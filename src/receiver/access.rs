@@ -135,14 +135,13 @@ impl Access {
 /// (survives DHCP changing its IP), else its IP address.
 pub fn device_key(ip: IpAddr) -> String {
     let ip = ip.to_canonical();
-    if let IpAddr::V4(v4) = ip {
-        if let Ok(arp) = std::fs::read_to_string("/proc/net/arp") {
-            // IP address  HW type  Flags  HW address  Mask  Device
-            for l in arp.lines().skip(1) {
-                let f: Vec<&str> = l.split_whitespace().collect();
-                if f.len() >= 4 && f[0] == v4.to_string() && f[3] != "00:00:00:00:00:00" {
-                    return format!("mac:{}", f[3].to_ascii_lowercase());
-                }
+    if let IpAddr::V4(v4) = ip
+        && let Ok(arp) = std::fs::read_to_string("/proc/net/arp") {
+        // IP address  HW type  Flags  HW address  Mask  Device
+        for l in arp.lines().skip(1) {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            if f.len() >= 4 && f[0] == v4.to_string() && f[3] != "00:00:00:00:00:00" {
+                return format!("mac:{}", f[3].to_ascii_lowercase());
             }
         }
     }
@@ -172,7 +171,7 @@ mod tests {
         assert!(!a.admit("k2", "bad", "x").await); // denied recently: no new prompt
         drop(a);
         assert_eq!(answer.await.unwrap(), 2);
-        assert!(Access::open().ask == false);
+        assert!(!Access::open().ask);
         assert!(device_key("127.0.0.1".parse().unwrap()).starts_with("ip:"));
     }
 }

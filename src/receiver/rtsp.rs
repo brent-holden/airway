@@ -227,10 +227,9 @@ impl Session {
             ("SET_PARAMETER", _) => {
                 if req.header("content-type") == Some("text/parameters") {
                     let body = String::from_utf8_lossy(&req.body);
-                    if let Some(v) = body.trim().strip_prefix("volume:") {
-                        if let Ok(db) = v.trim().parse::<f64>() {
-                            let _ = self.volume.send(db_to_linear(db));
-                        }
+                    if let Some(v) = body.trim().strip_prefix("volume:")
+                        && let Ok(db) = v.trim().parse::<f64>() {
+                        let _ = self.volume.send(db_to_linear(db));
                     }
                 }
                 Response::ok()
@@ -271,25 +270,24 @@ impl Session {
     /// `POST /play`: play the stream URL in the mirror window. With a
     /// receiver PIN set, the sender must answer a Digest challenge with it.
     async fn play(&mut self, req: &Request) -> Result<Response> {
-        if let Some(pin) = self.shared.settings.pin.clone() {
-            if !self.authenticated {
-                let nonce = self.shared.nonce.lock().unwrap().clone();
-                let ok = match (req.header("authorization"), nonce) {
-                    (Some(auth), Some(n)) => digest_ok(&req.method, auth, &pin, &n),
-                    _ => false,
-                };
-                if !ok {
-                    if req.header("authorization").is_some() {
-                        log::warn!("wrong receiver PIN from {}", self.peer.ip().to_canonical());
-                    }
-                    let mut b = [0u8; 16];
-                    openssl::rand::rand_bytes(&mut b)?;
-                    let n: String = b.iter().map(|x| format!("{x:02x}")).collect();
-                    *self.shared.nonce.lock().unwrap() = Some(n.clone());
-                    return Ok(Response::status(401, "Unauthorized").header("WWW-Authenticate", format!("Digest realm=\"airplay\", nonce=\"{n}\"")));
+        if let Some(pin) = self.shared.settings.pin.clone()
+            && !self.authenticated {
+            let nonce = self.shared.nonce.lock().unwrap().clone();
+            let ok = match (req.header("authorization"), nonce) {
+                (Some(auth), Some(n)) => digest_ok(&req.method, auth, &pin, &n),
+                _ => false,
+            };
+            if !ok {
+                if req.header("authorization").is_some() {
+                    log::warn!("wrong receiver PIN from {}", self.peer.ip().to_canonical());
                 }
-                self.authenticated = true;
+                let mut b = [0u8; 16];
+                openssl::rand::rand_bytes(&mut b)?;
+                let n: String = b.iter().map(|x| format!("{x:02x}")).collect();
+                *self.shared.nonce.lock().unwrap() = Some(n.clone());
+                return Ok(Response::status(401, "Unauthorized").header("WWW-Authenticate", format!("Digest realm=\"airplay\", nonce=\"{n}\"")));
             }
+            self.authenticated = true;
         }
         let Some(url) = play_url(req) else { bail!("play: no Content-Location") };
         if !(url.starts_with("http://") || url.starts_with("https://")) {
@@ -384,16 +382,14 @@ impl Session {
         let is_plist = req
             .header("content-type")
             .is_some_and(|c| c.contains("application/x-apple-binary-plist"));
-        if is_plist {
-            if let Ok(v) = Value::from_reader(std::io::Cursor::new(&req.body)) {
-                if let Some(q) = v.as_dictionary().and_then(|d| d.get("qualifier")).and_then(Value::as_array) {
-                    for s in q.iter().filter_map(Value::as_string) {
-                        want_airplay |= s == "txtAirPlay";
-                        want_raop |= s == "txtRAOP";
-                    }
+        if is_plist
+            && let Ok(v) = Value::from_reader(std::io::Cursor::new(&req.body))
+                && let Some(q) = v.as_dictionary().and_then(|d| d.get("qualifier")).and_then(Value::as_array) {
+                for s in q.iter().filter_map(Value::as_string) {
+                    want_airplay |= s == "txtAirPlay";
+                    want_raop |= s == "txtRAOP";
                 }
             }
-        }
         if req.header("cseq").is_none() {
             want_airplay = req.path.contains("txtAirPlay");
             want_raop = req.path.contains("txtRAOP");
@@ -475,27 +471,26 @@ impl Session {
             root.get("eiv").and_then(Value::as_data),
         ) {
             // Receiver PIN: RFC 2617 digest challenge on the first SETUP.
-            if let Some(pin) = self.shared.settings.pin.clone() {
-                if !self.authenticated {
-                    let nonce = self.shared.nonce.lock().unwrap().clone();
-                    let ok = match (req.header("authorization"), nonce) {
-                        (Some(auth), Some(n)) => digest_ok(&req.method, auth, &pin, &n),
-                        _ => false,
-                    };
-                    if !ok {
-                        if req.header("authorization").is_some() {
-                            log::warn!("wrong receiver PIN from {}", self.peer.ip().to_canonical());
-                        }
-                        let mut b = [0u8; 16];
-                        openssl::rand::rand_bytes(&mut b)?;
-                        let n: String = b.iter().map(|x| format!("{x:02x}")).collect();
-                        *self.shared.nonce.lock().unwrap() = Some(n.clone());
-                        return Ok(Response::status(401, "Unauthorized")
-                            .header("WWW-Authenticate", format!("Digest realm=\"raop\", nonce=\"{n}\"")));
+            if let Some(pin) = self.shared.settings.pin.clone()
+                && !self.authenticated {
+                let nonce = self.shared.nonce.lock().unwrap().clone();
+                let ok = match (req.header("authorization"), nonce) {
+                    (Some(auth), Some(n)) => digest_ok(&req.method, auth, &pin, &n),
+                    _ => false,
+                };
+                if !ok {
+                    if req.header("authorization").is_some() {
+                        log::warn!("wrong receiver PIN from {}", self.peer.ip().to_canonical());
                     }
-                    self.authenticated = true;
-                    *self.shared.nonce.lock().unwrap() = None;
+                    let mut b = [0u8; 16];
+                    openssl::rand::rand_bytes(&mut b)?;
+                    let n: String = b.iter().map(|x| format!("{x:02x}")).collect();
+                    *self.shared.nonce.lock().unwrap() = Some(n.clone());
+                    return Ok(Response::status(401, "Unauthorized")
+                        .header("WWW-Authenticate", format!("Digest realm=\"raop\", nonce=\"{n}\"")));
                 }
+                self.authenticated = true;
+                *self.shared.nonce.lock().unwrap() = None;
             }
             // SETUP 1: session keys + timing.
             let name = root.get("name").and_then(Value::as_string).unwrap_or("iPad").to_string();
@@ -592,13 +587,12 @@ impl Session {
 
     fn teardown(&mut self, req: &Request) -> Response {
         let mut types = vec![];
-        if let Ok(v) = Value::from_reader(std::io::Cursor::new(&req.body)) {
-            if let Some(streams) = v.as_dictionary().and_then(|d| d.get("streams")).and_then(Value::as_array) {
-                types = streams
-                    .iter()
-                    .filter_map(|s| s.as_dictionary()?.get("type")?.as_unsigned_integer())
-                    .collect();
-            }
+        if let Ok(v) = Value::from_reader(std::io::Cursor::new(&req.body))
+            && let Some(streams) = v.as_dictionary().and_then(|d| d.get("streams")).and_then(Value::as_array) {
+            types = streams
+                .iter()
+                .filter_map(|s| s.as_dictionary()?.get("type")?.as_unsigned_integer())
+                .collect();
         }
         if types.is_empty() {
             self.stop_all();
@@ -617,10 +611,9 @@ impl Session {
 /// The stream URL of a `POST /play`: text parameters ("Content-Location:
 /// URL") or a binary plist with a Content-Location key.
 fn play_url(req: &Request) -> Option<String> {
-    if let Ok(v) = Value::from_reader(std::io::Cursor::new(&req.body)) {
-        if let Some(u) = v.as_dictionary().and_then(|d| d.get("Content-Location")).and_then(Value::as_string) {
-            return Some(u.to_string());
-        }
+    if let Ok(v) = Value::from_reader(std::io::Cursor::new(&req.body))
+        && let Some(u) = v.as_dictionary().and_then(|d| d.get("Content-Location")).and_then(Value::as_string) {
+        return Some(u.to_string());
     }
     String::from_utf8_lossy(&req.body)
         .lines()
@@ -767,6 +760,35 @@ mod tests {
         plist::Value::Dictionary(d).to_writer_binary(&mut body).unwrap();
         assert_eq!(super::play_url(&req("application/x-apple-binary-plist", body)).as_deref(), Some("https://example.test/v.m3u8"));
         assert_eq!(super::play_url(&req("text/parameters", b"Start-Position: 0\r\n".to_vec())), None);
+    }
+
+    #[tokio::test]
+    async fn reads_requests_with_bodies_and_keepalive() {
+        let raw = b"\r\nGET /info RTSP/1.0\r\nCSeq: 1\r\nX-Apple-Device-Name: iPad\r\n\r\n\
+                    POST /fp-setup RTSP/1.0\r\nCSeq: 2\r\nContent-Length: 4\r\n\r\nabcd";
+        let mut r = tokio::io::BufReader::new(&raw[..]);
+        let a = super::read_request(&mut r).await.unwrap().unwrap();
+        assert_eq!((a.method.as_str(), a.path.as_str(), a.protocol.as_str()), ("GET", "/info", "RTSP/1.0"));
+        // Header names are case-insensitive.
+        assert_eq!(a.header("x-apple-device-name"), Some("iPad"));
+        assert_eq!(a.header("CSEQ"), Some("1"));
+        let b = super::read_request(&mut r).await.unwrap().unwrap();
+        assert_eq!(b.body, b"abcd");
+        assert!(super::read_request(&mut r).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn refuses_huge_bodies() {
+        let raw = b"POST /x RTSP/1.0\r\nContent-Length: 999999999\r\n\r\n";
+        assert!(super::read_request(&mut tokio::io::BufReader::new(&raw[..])).await.is_err());
+    }
+
+    #[test]
+    fn volume_conversions() {
+        assert_eq!(super::db_to_linear(-144.0), 0.0);
+        assert_eq!(super::db_to_linear(0.0), 1.0);
+        assert!((super::db_to_linear(super::linear_to_db(0.25)) - 0.25).abs() < 1e-9);
+        assert_eq!(super::linear_to_db(0.0), -144.0);
     }
 
     #[test]

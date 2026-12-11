@@ -427,15 +427,13 @@ impl VideoWindow {
             let (c2, w2, t2) = (c.downgrade(), w.downgrade(), t.clone());
             let id = glib::timeout_add_seconds_local_once(2, move || {
                 t2.borrow_mut().take();
-                if let Some(c) = c2.upgrade() {
-                    if !c.child().is_some_and(|b| b.state_flags().contains(gtk::StateFlags::PRELIGHT)) {
-                        c.set_reveal_child(false);
-                    }
+                if let Some(c) = c2.upgrade()
+                    && !c.child().is_some_and(|b| b.state_flags().contains(gtk::StateFlags::PRELIGHT)) {
+                    c.set_reveal_child(false);
                 }
-                if let Some(w) = w2.upgrade() {
-                    if w.is_fullscreen() {
-                        w.set_cursor_from_name(Some("none"));
-                    }
+                if let Some(w) = w2.upgrade()
+                    && w.is_fullscreen() {
+                    w.set_cursor_from_name(Some("none"));
                 }
             });
             *t.borrow_mut() = Some(id);
@@ -459,10 +457,9 @@ impl VideoWindow {
         let click = gtk::GestureClick::new();
         let w = window.downgrade();
         click.connect_pressed(move |_, n, _, _| {
-            if n == 2 {
-                if let Some(w) = w.upgrade() {
-                    w.set_fullscreened(!w.is_fullscreen());
-                }
+            if n == 2
+                && let Some(w) = w.upgrade() {
+                w.set_fullscreened(!w.is_fullscreen());
             }
         });
         window.add_controller(click);
@@ -502,13 +499,12 @@ impl VideoWindow {
 
         // Remember the size, and the monitor full screen was last used on.
         window.connect_fullscreened_notify(|w| {
-            if w.is_fullscreen() {
-                if let Some(m) = window_monitor(w) {
-                    let mut s = WindowState::load();
-                    if s.fullscreen_monitor.as_deref() != Some(m.as_str()) {
-                        s.fullscreen_monitor = Some(m);
-                        s.save();
-                    }
+            if w.is_fullscreen()
+                && let Some(m) = window_monitor(w) {
+                let mut s = WindowState::load();
+                if s.fullscreen_monitor.as_deref() != Some(m.as_str()) {
+                    s.fullscreen_monitor = Some(m);
+                    s.save();
                 }
             }
         });

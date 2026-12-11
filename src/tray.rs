@@ -8,7 +8,7 @@ use ksni::menu::StandardItem;
 use ksni::{MenuItem, ToolTip};
 use tokio::sync::mpsc::UnboundedSender;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     ToggleTarget(String),
     StopSharing,
@@ -33,6 +33,10 @@ pub enum Command {
     ToggleKeepRunning,
     /// "Start in the tray".
     ToggleStartInTray,
+    /// Settings → Detailed Logging.
+    ToggleDetailedLogging,
+    /// Open the detailed log file.
+    OpenLog,
     /// Play an Apple TV's audio through its video player (node).
     ToggleTvPlayerAudio(String),
     /// Interface to receive and find devices on (None = automatic).
@@ -54,7 +58,7 @@ pub enum Command {
     Quit,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct View {
     pub devices: Vec<AirPlaySink>,
     pub casts: Vec<CastDevice>,
@@ -73,6 +77,7 @@ pub struct View {
     pub receiver_ask: bool,
     pub keep_running: bool,
     pub start_in_tray: bool,
+    pub detailed_logging: bool,
     /// Apple TV nodes whose audio plays through their video player.
     pub tv_player_audio: std::collections::HashSet<String>,
     /// The chosen interface (None = automatic), and the ones to choose from.
@@ -163,6 +168,57 @@ impl View {
         }
     }
 
+    /// Whether the window's Devices page shows something different for
+    /// `other` (volumes aside: those just move the sliders).
+    pub fn devices_page_differs(&self, o: &View) -> bool {
+        self.devices != o.devices
+            || self.casts != o.casts
+            || self.targets != o.targets
+            || self.refused != o.refused
+            || self.failed != o.failed
+            || self.needs_pin != o.needs_pin
+            || self.needs_password != o.needs_password
+            || self.cast_playing != o.cast_playing
+            || self.pending != o.pending
+            || self.mirroring != o.mirroring
+            || self.mirror_failed != o.mirror_failed
+            || self.unpaired_tvs != o.unpaired_tvs
+            || self.receiver_on != o.receiver_on
+            || self.receiver_name != o.receiver_name
+            || self.receiver_error != o.receiver_error
+            || self.client != o.client
+            || self.audio_error != o.audio_error
+            || self.mirror_error != o.mirror_error
+            || self.tv_player_audio != o.tv_player_audio
+    }
+
+    /// Paired Apple TVs (node, name), as listed under Settings → Apple TV Audio.
+    pub fn paired_tvs(&self) -> Vec<(String, String)> {
+        self.tvs()
+            .into_iter()
+            .filter(|d| crate::airplay_video::is_video_device(d) && !self.unpaired_tvs.contains(&d.node))
+            .map(|d| (d.node.clone(), d.label.clone()))
+            .collect()
+    }
+
+    /// Whether the window's Settings page shows something different for `other`.
+    pub fn settings_page_differs(&self, o: &View) -> bool {
+        self.receiver_name != o.receiver_name
+            || self.receiver_pin_on != o.receiver_pin_on
+            || self.receiver_ask != o.receiver_ask
+            || self.fullscreen != o.fullscreen
+            || self.restore_audio != o.restore_audio
+            || self.airplay2_speakers != o.airplay2_speakers
+            || self.network != o.network
+            || self.interfaces != o.interfaces
+            || self.autostart != o.autostart
+            || self.start_in_tray != o.start_in_tray
+            || self.detailed_logging != o.detailed_logging
+            || self.keep_running != o.keep_running
+            || self.tv_player_audio != o.tv_player_audio
+            || self.paired_tvs() != o.paired_tvs()
+    }
+
     /// The receiver's status line.
     pub fn receiver_status(&self) -> String {
         if let Some(err) = &self.receiver_error {
@@ -183,7 +239,7 @@ impl View {
             .map(|s| (s.label.clone(), crate::icons::AIRPLAY, s.node.clone()))
             .chain(self.casts.iter().map(|c| (c.name.clone(), crate::icons::CHROMECAST, cast_key(&c.id))))
             .collect();
-        d.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+        d.sort_by_key(|a| a.0.to_lowercase());
         d
     }
 }
@@ -283,5 +339,117 @@ impl ksni::Tray for Tray {
             action("About", "help-about-symbolic", Command::About),
             action("Quit", "application-exit-symbolic", Command::Quit),
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio_out::AirPlaySink;
+    use crate::cast::discovery::CastDevice;
+
+    fn sink(node: &str, label: &str, model: &str) -> AirPlaySink {
+        AirPlaySink { node: node.into(), label: label.into(), ip: None, port: 7000, model: model.into(), args: None }
+    }
+
+    fn view() -> View {
+        View {
+            devices: vec![
+                sink("raop.kitchen", "kitchen", "AudioAccessory5,1"),
+                sink("raop.basement", "Basement", "AppleTV14,1"),
+                sink("raop.other", "Other Airway", "AppleTV3,2"),
+            ],
+            casts: vec![CastDevice {
+                id: "abc".into(),
+                name: "Nest Hub".into(),
+                model: "Google Nest Hub".into(),
+                addr: "192.168.0.5".parse().unwrap(),
+                port: 8009,
+                iface: "wlan0".into(),
+                members: vec![],
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn destination_lights() {
+        let mut v = view();
+        assert_eq!(v.destination_light("raop.kitchen"), Light::Off);
+        v.targets = vec!["raop.kitchen".into(), "cast:abc".into()];
+        assert_eq!(v.destination_light("raop.kitchen"), Light::On);
+        // A Chromecast is "connecting" until it reports playing.
+        assert_eq!(v.destination_light("cast:abc"), Light::Connecting);
+        v.cast_playing.insert("cast:abc".into());
+        assert_eq!(v.destination_light("cast:abc"), Light::On);
+        // Problems show only while not selected.
+        v.targets.clear();
+        v.failed.insert("raop.kitchen".into());
+        assert_eq!(v.destination_light("raop.kitchen"), Light::Failed);
+        v.failed.clear();
+        v.needs_password.insert("raop.kitchen".into());
+        assert_eq!(v.destination_light("raop.kitchen"), Light::Password);
+        v.needs_password.clear();
+        v.refused.insert("raop.kitchen".into(), ("blocked".into(), "advice".into()));
+        assert_eq!(v.destination_light("raop.kitchen"), Light::Blocked);
+    }
+
+    #[test]
+    fn destinations_are_sorted_case_insensitively() {
+        let names: Vec<String> = view().destinations().into_iter().map(|d| d.0).collect();
+        assert_eq!(names, ["Basement", "kitchen", "Nest Hub", "Other Airway"]);
+        let keys: Vec<String> = view().destinations().into_iter().map(|d| d.2).collect();
+        assert!(keys.contains(&"cast:abc".to_string()));
+    }
+
+    #[test]
+    fn mirroring_lights_and_commands() {
+        let mut v = view();
+        // Apple TVs and other Airways can be mirrored to; HomePods can't.
+        let tvs: Vec<&str> = v.tvs().iter().map(|d| d.node.as_str()).collect();
+        assert_eq!(tvs, ["raop.basement", "raop.other"]);
+        assert_eq!(v.mirror_command("raop.basement"), Command::MirrorTo("raop.basement".into()));
+        v.mirroring = vec![("raop.basement".into(), false), ("raop.other".into(), true)];
+        assert_eq!(v.tv_light("raop.basement"), Light::Connecting);
+        assert_eq!(v.tv_light("raop.other"), Light::On);
+        // Stop applies to that TV only.
+        assert_eq!(v.mirror_command("raop.other"), Command::StopMirror(Some("raop.other".into())));
+        v.mirroring.clear();
+        v.unpaired_tvs.insert("raop.basement".into());
+        assert_eq!(v.tv_light("raop.basement"), Light::Pin);
+        v.needs_password.insert("raop.basement".into());
+        assert_eq!(v.tv_light("raop.basement"), Light::Password);
+        assert_eq!(v.paired_tvs().len(), 0);
+        v.unpaired_tvs.clear();
+        assert_eq!(v.paired_tvs(), [("raop.basement".to_string(), "Basement".to_string())]);
+    }
+
+    #[test]
+    fn receiver_status_line() {
+        let mut v = view();
+        assert!(v.receiver_status().starts_with("Off"));
+        v.receiver_on = true;
+        assert!(v.receiver_status().starts_with("Waiting"));
+        v.client = Some("Mirroring from iPad".into());
+        assert_eq!(v.receiver_status(), "Mirroring from iPad");
+        v.receiver_error = Some("binding TCP 7000".into());
+        assert!(v.receiver_status().contains("binding TCP 7000"));
+    }
+
+    #[test]
+    fn page_change_detection() {
+        let a = view();
+        let mut b = a.clone();
+        b.volumes.insert("raop.kitchen".into(), 0.4);
+        // Volume changes move sliders; they don't rebuild pages.
+        assert!(!b.devices_page_differs(&a));
+        assert!(!b.settings_page_differs(&a));
+        b.targets.push("raop.kitchen".into());
+        assert!(b.devices_page_differs(&a));
+        assert!(!b.settings_page_differs(&a));
+        let mut c = a.clone();
+        c.start_in_tray = true;
+        assert!(c.settings_page_differs(&a));
+        assert!(!c.devices_page_differs(&a));
     }
 }

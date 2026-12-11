@@ -55,7 +55,7 @@ pub fn from_records(records: &[crate::avahi::Resolved]) -> Vec<CastDevice> {
             None => found.push(dev),
         }
     }
-    found.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    found.sort_by_key(|a| a.name.to_lowercase());
     found
 }
 
@@ -92,11 +92,12 @@ async fn group_members(g: &CastDevice) -> Vec<String> {
     use std::collections::HashMap;
     use std::sync::Mutex;
     use std::time::Instant;
-    static CACHE: Mutex<Option<HashMap<String, (Instant, Vec<String>)>>> = Mutex::new(None);
-    if let Some((t, m)) = CACHE.lock().unwrap().get_or_insert_with(HashMap::new).get(&g.id) {
-        if t.elapsed() < Duration::from_secs(300) {
-            return m.clone();
-        }
+    /// Group id -> (when looked up, member ids).
+    type Members = HashMap<String, (Instant, Vec<String>)>;
+    static CACHE: Mutex<Option<Members>> = Mutex::new(None);
+    if let Some((t, m)) = CACHE.lock().unwrap().get_or_insert_with(HashMap::new).get(&g.id)
+        && t.elapsed() < Duration::from_secs(300) {
+        return m.clone();
     }
     let members = match tokio::time::timeout(Duration::from_secs(4), fetch_members(g)).await {
         Ok(Ok(m)) => m,
@@ -242,7 +243,7 @@ mod tests {
         assert!(warn.is_empty());
 
         // Single speaker: no warning.
-        let (s, warn) = plan(&[c.clone()], &all);
+        let (s, warn) = plan(std::slice::from_ref(&c), &all);
         assert_eq!(s.len(), 1);
         assert!(warn.is_empty());
     }

@@ -37,10 +37,9 @@ pub fn install() {
         }
         for (name, svg) in ICONS {
             let p = dir.join(format!("{name}.svg"));
-            if std::fs::read_to_string(&p).ok().as_deref() != Some(svg) {
-                if let Err(e) = std::fs::write(&p, svg) {
-                    log::warn!("writing {}: {e}", p.display());
-                }
+            if std::fs::read_to_string(&p).ok().as_deref() != Some(svg)
+                && let Err(e) = std::fs::write(&p, svg) {
+                log::warn!("writing {}: {e}", p.display());
             }
         }
     }

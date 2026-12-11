@@ -112,10 +112,9 @@ fn parse_sinks(text: &str) -> Vec<(String, String)> {
         let t = line.trim();
         if let Some(n) = t.strip_prefix("Name: ") {
             name = Some(n.to_string());
-        } else if let Some(d) = t.strip_prefix("Description: ") {
-            if let Some(n) = name.take() {
-                out.push((n, d.to_string()));
-            }
+        } else if let Some(d) = t.strip_prefix("Description: ")
+            && let Some(n) = name.take() {
+            out.push((n, d.to_string()));
         }
     }
     out
@@ -165,7 +164,7 @@ pub async fn list(own_receiver_name: &str) -> Result<Vec<AirPlaySink>> {
         };
         found.push(AirPlaySink { node, label, ip, port, model, args });
     }
-    found.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
+    found.sort_by_key(|a| a.label.to_lowercase());
     Ok(found)
 }
 
@@ -213,10 +212,9 @@ async fn route_to(sink: &str) -> Result<()> {
 async fn unload_combine() {
     let Ok(mods) = pactl(&["list", "short", "modules"]).await else { return };
     for line in mods.lines() {
-        if line.contains("module-combine-sink") && line.contains(COMBINE_SINK) {
-            if let Some(id) = line.split_whitespace().next() {
-                let _ = pactl(&["unload-module", id]).await;
-            }
+        if line.contains("module-combine-sink") && line.contains(COMBINE_SINK)
+            && let Some(id) = line.split_whitespace().next() {
+            let _ = pactl(&["unload-module", id]).await;
         }
     }
 }

@@ -202,7 +202,25 @@ impl Firewall {
     /// policies that apply to traffic from that zone to the host. None if
     /// firewalld isn't running (then nothing is blocked by it). Works
     /// unprivileged and from a Flatpak (system-talk-name FirewallD1).
+    /// The firewall in force on `iface`, or None without firewalld. A
+    /// query that fails while firewalld is running (it can time out when
+    /// busy) is retried, so a hiccup doesn't make every firewall warning
+    /// vanish for a minute.
     pub async fn load(iface: &str) -> Option<Firewall> {
+        for attempt in 0..3 {
+            if let Some(fw) = Self::load_once(iface).await {
+                return Some(fw);
+            }
+            if !firewalld_running().await {
+                return None;
+            }
+            log::debug!("firewalld query failed (attempt {}); retrying", attempt + 1);
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        }
+        None
+    }
+
+    async fn load_once(iface: &str) -> Option<Firewall> {
         use zbus::Proxy;
         const DEST: &str = "org.fedoraproject.FirewallD1";
         const PATH: &str = "/org/fedoraproject/FirewallD1";
@@ -221,10 +239,9 @@ impl Firewall {
             for (name, z) in active {
                 let ingress = z.get("ingress_zones").cloned().unwrap_or_default();
                 let egress = z.get("egress_zones").cloned().unwrap_or_default();
-                if ingress.iter().any(|i| *i == zone || i == "ANY") && egress.iter().any(|e| e == "HOST") {
-                    if let Ok(p) = policies.call::<_, _, Settings>("getPolicySettings", &(name.as_str(),)).await {
-                        blocks.push(p);
-                    }
+                if ingress.iter().any(|i| *i == zone || i == "ANY") && egress.iter().any(|e| e == "HOST")
+                    && let Ok(p) = policies.call::<_, _, Settings>("getPolicySettings", &(name.as_str(),)).await {
+                    blocks.push(p);
                 }
             }
         }
@@ -295,6 +312,16 @@ async fn service_ports(
     };
     cache.insert(svc.to_string(), ports.clone());
     ports
+}
+
+/// Whether firewalld owns its name on the system bus.
+async fn firewalld_running() -> bool {
+    let Ok(conn) = zbus::Connection::system().await else { return false };
+    let Ok(dbus) = zbus::fdo::DBusProxy::new(&conn).await else { return false };
+    match "org.fedoraproject.FirewallD1".try_into() {
+        Ok(name) => dbus.name_has_owner(name).await.unwrap_or(false),
+        Err(_) => false,
+    }
 }
 
 // ---------------------------------------------------------------- checks
@@ -549,11 +576,10 @@ fn fix_hint() -> String {
 /// Path of the airway-firewall helper, if installed.
 pub fn firewall_helper() -> Option<std::path::PathBuf> {
     let mut cands = vec![];
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            cands.push(dir.join("airway-firewall"));
-            cands.push(dir.join("../../scripts/airway-firewall")); // cargo run from a checkout
-        }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent() {
+        cands.push(dir.join("airway-firewall"));
+        cands.push(dir.join("../../scripts/airway-firewall")); // cargo run from a checkout
     }
     cands.push("/usr/bin/airway-firewall".into());
     cands.into_iter().find(|p| p.is_file()).and_then(|p| p.canonicalize().ok())

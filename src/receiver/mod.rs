@@ -90,6 +90,8 @@ pub enum UiRequest {
     AskPassword { node: String, label: String, wrong: bool, pin: bool },
     /// "Allow this device?" as a dialog (when notifications don't work).
     AskAllow { name: String, detail: String, reply: oneshot::Sender<access::Decision> },
+    /// Open the detailed log in the user's text viewer.
+    OpenLog,
     /// Open (or raise) the Airway window, on a page ("devices", "settings").
     ShowWindow(Option<&'static str>),
     /// The state to show in the Airway window (sent whenever it changes).
@@ -158,11 +160,10 @@ impl Floor {
     /// Make `id` the holder, kicking any other.
     pub fn claim(&self, id: u64, kill: oneshot::Sender<()>) {
         let mut a = self.0.lock().unwrap();
-        if let Some((old, tx)) = a.take() {
-            if old != id {
-                log::info!("new client connected; dropping previous session");
-                let _ = tx.send(());
-            }
+        if let Some((old, tx)) = a.take()
+            && old != id {
+            log::info!("new client connected; dropping previous session");
+            let _ = tx.send(());
         }
         *a = Some((id, kill));
     }
@@ -215,10 +216,9 @@ pub struct Receiver {
 /// Stable, locally-administered pseudo MAC used as the AirPlay device id.
 fn device_mac() -> [u8; 6] {
     let path = data_dir().join("device-id");
-    if let Ok(s) = std::fs::read(&path) {
-        if s.len() == 6 {
-            return s.try_into().unwrap();
-        }
+    if let Ok(s) = std::fs::read(&path)
+        && s.len() == 6 {
+        return s.try_into().unwrap();
     }
     let mut mac = [0u8; 6];
     openssl::rand::rand_bytes(&mut mac).expect("rand");
@@ -271,14 +271,25 @@ impl Receiver {
             shutdown: tokio::sync::watch::channel(false).0,
         });
 
-        let mut adv = mdns::Advertisement::start(&settings.name, &mac, &pk, RTSP_PORT, settings.pin.is_some()).await?;
+        // Without Avahi the receiver still works for anything that knows its
+        // address (and DLNA, which has its own discovery), so that's reported
+        // rather than refusing to start.
+        let adv = mdns::Advertisement::start(&settings.name, &mac, &pk, RTSP_PORT, settings.pin.is_some()).await;
         let ev = shared.events.clone();
         let adv_task = tokio::spawn(async move {
-            let msg = adv.failed().await;
+            let msg = match adv {
+                Ok(mut adv) => {
+                    let msg = adv.failed().await;
+                    log::error!("{msg}");
+                    let _ = ev.send(ReceiverEvent::Error(msg));
+                    // Keep `adv` (and the surviving child) alive until aborted.
+                    std::future::pending::<()>().await;
+                    return;
+                }
+                Err(e) => format!("iPads and iPhones can't see this computer: {e:#}"),
+            };
             log::error!("{msg}");
             let _ = ev.send(ReceiverEvent::Error(msg));
-            // Keep `adv` (and the surviving child) alive until we're aborted.
-            std::future::pending::<()>().await;
         });
 
         let sh = shared.clone();

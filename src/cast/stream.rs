@@ -166,13 +166,12 @@ async fn sync_loop(hub: Arc<SyncHub>) {
         let mut clients = hub.clients.lock().unwrap();
         for (ip, l) in settled {
             let behind = l - target;
-            if behind > TOLERANCE {
-                if let Some(c) = clients.get_mut(&ip) {
-                    let step = behind.min(MAX_STEP);
-                    log::info!("cast sync: {} is {} ms behind; skipping {} ms", name(&ip), behind / 1_000_000, step / 1_000_000);
-                    c.pending_drop += step as u64;
-                    history.remove(&ip);
-                }
+            if behind > TOLERANCE
+                && let Some(c) = clients.get_mut(&ip) {
+                let step = behind.min(MAX_STEP);
+                log::info!("cast sync: {} is {} ms behind; skipping {} ms", name(&ip), behind / 1_000_000, step / 1_000_000);
+                c.pending_drop += step as u64;
+                history.remove(&ip);
             }
         }
     }
@@ -209,10 +208,9 @@ use crate::audio_out::pactl;
 async fn unload_null_sinks() {
     let Ok(mods) = pactl(&["list", "short", "modules"]).await else { return };
     for line in mods.lines() {
-        if line.contains("module-null-sink") && line.contains(&format!("sink_name={CAST_SINK}")) {
-            if let Some(id) = line.split_whitespace().next() {
-                let _ = pactl(&["unload-module", id]).await;
-            }
+        if line.contains("module-null-sink") && line.contains(&format!("sink_name={CAST_SINK}"))
+            && let Some(id) = line.split_whitespace().next() {
+            let _ = pactl(&["unload-module", id]).await;
         }
     }
 }

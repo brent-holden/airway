@@ -136,10 +136,9 @@ pub async fn connect(addr: SocketAddr, iface: Option<&str>) -> Result<(CastWrite
     let sock = if addr.is_ipv4() { tokio::net::TcpSocket::new_v4()? } else { tokio::net::TcpSocket::new_v6()? };
     // Talk to the device over the LAN interface it was found on, not via
     // whatever VPN route might cover its subnet.
-    if let Some(i) = iface {
-        if let Err(e) = sock.bind_device(Some(i.as_bytes())) {
-            log::debug!("cast: can't pin connection to {i}: {e}");
-        }
+    if let Some(i) = iface
+        && let Err(e) = sock.bind_device(Some(i.as_bytes())) {
+        log::debug!("cast: can't pin connection to {i}: {e}");
     }
     let tcp = tokio::time::timeout(std::time::Duration::from_secs(5), sock.connect(addr))
         .await

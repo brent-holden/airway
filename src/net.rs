@@ -243,13 +243,40 @@ pub fn tcp_listener(port: u16) -> std::io::Result<tokio::net::TcpListener> {
     s.listen(1024)
 }
 
-/// A UDP socket on every address, limited to the chosen interface.
+/// A UDP socket on every address (IPv6 and IPv4), limited to the chosen
+/// interface. The interface is set before binding, so another socket on
+/// the same port but a different interface doesn't get in the way.
 pub async fn udp_socket(port: u16) -> std::io::Result<tokio::net::UdpSocket> {
-    let s = tokio::net::UdpSocket::bind((Ipv6Addr::UNSPECIFIED, port)).await?;
-    if let Some(i) = chosen_iface() {
-        s.bind_device(Some(i.as_bytes())).map_err(|e| not_connected(e, &i))?;
+    use std::os::fd::FromRawFd;
+    let fd = unsafe { libc::socket(libc::AF_INET6, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK, 0) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
     }
-    Ok(s)
+    // Owns (and closes) the fd from here on.
+    let sock = unsafe { std::net::UdpSocket::from_raw_fd(fd) };
+    let set = |level: i32, name: i32, val: &[u8]| -> std::io::Result<()> {
+        let r = unsafe { libc::setsockopt(fd, level, name, val.as_ptr() as *const libc::c_void, val.len() as libc::socklen_t) };
+        if r == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+    };
+    let zero = 0i32.to_ne_bytes();
+    set(libc::IPPROTO_IPV6, libc::IPV6_V6ONLY, &zero)?;
+    if let Some(i) = chosen_iface() {
+        let mut name = i.clone().into_bytes();
+        name.push(0);
+        set(libc::SOL_SOCKET, libc::SO_BINDTODEVICE, &name).map_err(|e| not_connected(e, &i))?;
+    }
+    let addr = libc::sockaddr_in6 {
+        sin6_family: libc::AF_INET6 as libc::sa_family_t,
+        sin6_port: port.to_be(),
+        sin6_flowinfo: 0,
+        sin6_addr: libc::in6_addr { s6_addr: [0; 16] },
+        sin6_scope_id: 0,
+    };
+    let r = unsafe { libc::bind(fd, &addr as *const _ as *const libc::sockaddr, std::mem::size_of::<libc::sockaddr_in6>() as libc::socklen_t) };
+    if r != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    tokio::net::UdpSocket::from_std(sock)
 }
 
 pub fn in_flatpak() -> bool {

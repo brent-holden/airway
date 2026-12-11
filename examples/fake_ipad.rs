@@ -267,13 +267,18 @@ fn main() -> Result<()> {
     // Real iPads send High profile; use a High-profile encoder when available.
     let enc = if gst::ElementFactory::find("vah264enc").is_some() {
         "vah264enc ! video/x-h264,profile=high"
-    } else {
+    } else if gst::ElementFactory::find("openh264enc").is_some() {
         "openh264enc"
+    } else {
+        // (CI containers: x264 from gst-plugins-ugly.)
+        "x264enc tune=zerolatency speed-preset=ultrafast key-int-max=30"
     };
     println!("encoder: {enc}");
+    // A clock on the test picture, when the pango plugin is installed.
+    let overlay = if gst::ElementFactory::find("timeoverlay").is_some() { "timeoverlay font-desc=\"Sans 48\" ! " } else { "" };
     let venc = gst::parse::launch(&format!(
         "videotestsrc is-live=true pattern=ball ! video/x-raw,width=1280,height=960,framerate=30/1 ! \
-         timeoverlay font-desc=\"Sans 48\" ! videoconvert ! {enc} ! h264parse ! \
+         {overlay}videoconvert ! {enc} ! h264parse ! \
          video/x-h264,stream-format=avc,alignment=au ! appsink name=out sync=false"
     ))?
     .downcast::<gst::Pipeline>()

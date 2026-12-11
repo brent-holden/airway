@@ -182,12 +182,11 @@ pub fn percent_decode(s: &str) -> String {
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
-            if let Some(v) = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) {
-                out.push(v);
-                i += 3;
-                continue;
-            }
+        if b[i] == b'%' && i + 2 < b.len()
+            && let Some(v) = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) {
+            out.push(v);
+            i += 3;
+            continue;
         }
         out.push(b[i]);
         i += 1;
@@ -279,11 +278,10 @@ impl Inner {
     }
 
     fn apply_volume(p: &Player) {
-        if let Some(e) = &p.element {
-            if e.find_property("volume").is_some() {
-                e.set_property("volume", linear_volume(p.volume));
-                e.set_property("mute", p.mute);
-            }
+        if let Some(e) = &p.element
+            && e.find_property("volume").is_some() {
+            e.set_property("volume", linear_volume(p.volume));
+            e.set_property("mute", p.mute);
         }
     }
 
@@ -440,12 +438,11 @@ impl Inner {
             Some(e) => log::warn!("DLNA: playback failed: {e}"),
             None => log::info!("DLNA: playback finished"),
         }
-        if err.is_none() {
-            if let Some(next) = p.next.take() {
-                p.current = Some(next);
-                let _ = self.start_playback(&mut p).await;
-                return;
-            }
+        if err.is_none()
+            && let Some(next) = p.next.take() {
+            p.current = Some(next);
+            let _ = self.start_playback(&mut p).await;
+            return;
         }
         self.stop_playback(&mut p, true);
         p.error = err.is_some();
@@ -465,10 +462,9 @@ impl Inner {
         }
         if svc != Svc::Connection {
             // Every AVTransport/RenderingControl action has InstanceID 0.
-            if let Some(id) = xml::element(body, "InstanceID") {
-                if id.trim() != "0" {
-                    return Err((718, "Invalid InstanceID"));
-                }
+            if let Some(id) = xml::element(body, "InstanceID")
+                && id.trim() != "0" {
+                return Err((718, "Invalid InstanceID"));
             }
         }
         match svc {
@@ -1053,10 +1049,9 @@ impl Drop for Renderer {
         for t in &self.tasks {
             t.abort();
         }
-        if let Ok(mut p) = self.inner.player.try_lock() {
-            if p.element.is_some() {
-                self.inner.stop_playback(&mut p, true);
-            }
+        if let Ok(mut p) = self.inner.player.try_lock()
+            && p.element.is_some() {
+            self.inner.stop_playback(&mut p, true);
         }
         self.inner.subs.lock().unwrap().clear();
     }

@@ -121,7 +121,7 @@ async fn stream(shared: &Shared, owner: u64, aes_key: [u8; 16], scid: u64, title
                 cipher.apply(&mut payload);
                 if !avcc_to_annexb(&mut payload) {
                     bad_frames += 1;
-                    if bad_frames == 1 || bad_frames % 100 == 0 {
+                    if bad_frames == 1 || bad_frames.is_multiple_of(100) {
                         log::warn!("mirror frame failed to decrypt cleanly ({bad_frames} so far)");
                     }
                     continue;

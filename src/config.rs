@@ -39,6 +39,8 @@ pub struct Config {
     /// (the Chromecast MP3 stream): for TVs whose sound goes to a Bluetooth
     /// speaker, which drops AirPlay 2 realtime audio.
     pub tv_player_audio: Vec<String>,
+    /// Settings → Detailed Logging (see `logging`).
+    pub detailed_logging: bool,
     /// Interface to receive and find devices on (None = all, with the
     /// default route's as the LAN).
     pub network: Option<String>,
@@ -74,6 +76,7 @@ impl Default for Config {
             start_in_tray: false,
             network: None,
             tv_player_audio: vec![],
+            detailed_logging: false,
             airplay2_speakers: false,
             firewall_verified: None,
         }
@@ -152,4 +155,66 @@ pub fn clean_receiver_name(name: &str) -> Option<String> {
         out.push(c);
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_config_files_still_load() {
+        // A config from an early version: settings added since take their
+        // defaults, and nothing is lost.
+        let old = r#"{"receiver_name":"Den","receiver_enabled":true,"width":1280,"height":720,"max_fps":30,
+                      "fullscreen":true,"latency_ms":200,"audio_targets":["raop_sink.x"],"restore_audio":true,
+                      "local_sink":null,"group_destinations":true}"#;
+        let c: Config = serde_json::from_str(old).unwrap();
+        assert_eq!(c.receiver_name, "Den");
+        assert!(c.receiver_enabled && c.fullscreen && c.restore_audio);
+        assert_eq!((c.width, c.height, c.max_fps, c.latency_ms), (1280, 720, 30, 200));
+        assert_eq!(c.audio_targets, ["raop_sink.x"]);
+        // Newer settings: their defaults.
+        assert!(c.receiver_ask);
+        assert!(c.keep_running);
+        assert!(!c.start_in_tray);
+        assert!(!c.airplay2_speakers);
+        assert_eq!(c.network, None);
+        assert!(c.tv_player_audio.is_empty());
+        assert_eq!(c.receiver_pin, None);
+    }
+
+    #[test]
+    fn unknown_and_missing_fields() {
+        // Fields from a newer version are ignored; an empty file is all defaults.
+        let c: Config = serde_json::from_str(r#"{"some_future_setting": 3, "keep_running": false}"#).unwrap();
+        assert!(!c.keep_running);
+        let d: Config = serde_json::from_str("{}").unwrap();
+        assert_eq!(d.receiver_name, Config::default().receiver_name);
+        assert!(d.receiver_ask);
+    }
+
+    #[test]
+    fn round_trip() {
+        let c = Config {
+            network: Some("wlp0s20f3".into()),
+            tv_player_audio: vec!["32884662DE54".into()],
+            start_in_tray: true,
+            ..Default::default()
+        };
+        let back: Config = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back.network, c.network);
+        assert_eq!(back.tv_player_audio, c.tv_player_audio);
+        assert!(back.start_in_tray);
+    }
+
+    #[test]
+    fn receiver_names_are_cleaned() {
+        assert_eq!(clean_receiver_name("  Den TV \n").as_deref(), Some("Den TV"));
+        assert_eq!(clean_receiver_name("   "), None);
+        let long = "x".repeat(80);
+        assert_eq!(clean_receiver_name(&long).unwrap().len(), 50);
+        // Cut at a character boundary, never inside one.
+        let wide = "é".repeat(40);
+        assert!(clean_receiver_name(&wide).unwrap().len() <= 50);
+    }
 }

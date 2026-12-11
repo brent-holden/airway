@@ -23,10 +23,9 @@ pub struct AppWindow {
     /// Groups currently on each page (replaced when the page is rebuilt).
     device_groups: RefCell<Vec<adw::PreferencesGroup>>,
     settings_groups: RefCell<Vec<adw::PreferencesGroup>>,
-    /// What each page was last built from, so a page is only rebuilt when
+    /// What the pages were last built from, so a page is only rebuilt when
     /// something on it changed (volumes just move the sliders).
-    device_shape: RefCell<String>,
-    settings_shape: RefCell<String>,
+    shown: RefCell<Option<View>>,
     /// The command the banner's button runs.
     banner_cmd: Rc<RefCell<Command>>,
     sliders: RefCell<HashMap<String, gtk::Scale>>,
@@ -121,8 +120,7 @@ impl AppWindow {
             cmd,
             device_groups: Default::default(),
             settings_groups: Default::default(),
-            device_shape: Default::default(),
-            settings_shape: Default::default(),
+            shown: Default::default(),
             banner_cmd,
             sliders: Default::default(),
             dragged: Rc::new(Cell::new(None)),
@@ -145,29 +143,18 @@ impl AppWindow {
     /// Shows `v`, rebuilding only the parts that changed.
     pub fn update(&self, v: &View) {
         self.update_banner(v);
-        let mut no_vol = v.clone();
-        no_vol.volumes.clear();
-        let devices = format!(
-            "{:?}{:?}",
-            (&no_vol.devices, &no_vol.casts, &no_vol.targets, &no_vol.refused, &no_vol.failed, &no_vol.needs_pin, &no_vol.needs_password, &no_vol.cast_playing, &no_vol.pending),
-            (&no_vol.mirroring, &no_vol.mirror_failed, &no_vol.unpaired_tvs, &no_vol.receiver_on, &no_vol.receiver_name, &no_vol.receiver_error, &no_vol.client, &no_vol.audio_error, &no_vol.mirror_error)
-        );
-        if *self.device_shape.borrow() != devices {
-            *self.device_shape.borrow_mut() = devices;
+        let last = self.shown.replace(Some(v.clone()));
+        if last.as_ref().is_none_or(|l| v.devices_page_differs(l)) {
             self.build_devices(v);
         } else if self.dragged.get().is_none_or(|t| t.elapsed() > Duration::from_millis(1500)) {
             for (k, s) in self.sliders.borrow().iter() {
-                if let Some(vol) = v.volumes.get(k) {
-                    if (s.value() - vol).abs() > 0.009 {
-                        s.set_value(*vol);
-                    }
+                if let Some(vol) = v.volumes.get(k)
+                    && (s.value() - vol).abs() > 0.009 {
+                    s.set_value(*vol);
                 }
             }
         }
-        let tvs: Vec<_> = v.tvs().into_iter().filter(|d| crate::airplay_video::is_video_device(d) && !v.unpaired_tvs.contains(&d.node)).map(|d| (d.node.clone(), d.label.clone())).collect();
-        let settings = format!("{:?}", (&v.receiver_name, v.receiver_pin_on, v.receiver_ask, v.fullscreen, v.restore_audio, v.airplay2_speakers, &v.network, &v.interfaces, v.autostart, v.start_in_tray, v.keep_running, (&tvs, &v.tv_player_audio)));
-        if *self.settings_shape.borrow() != settings {
-            *self.settings_shape.borrow_mut() = settings;
+        if last.as_ref().is_none_or(|l| v.settings_page_differs(l)) {
             self.build_settings(v);
         }
     }
@@ -423,6 +410,23 @@ impl AppWindow {
         net.add(&self.network_row(v));
         groups.push(net);
 
+        let trouble = adw::PreferencesGroup::builder().title("Troubleshooting").build();
+        let detailed = self.switch_row(
+            "Detailed Logging",
+            Some("Logs much more, and keeps a copy in a file to send when something goes wrong"),
+            v.detailed_logging,
+            Command::ToggleDetailedLogging,
+        );
+        trouble.add(&detailed);
+        let open = adw::ActionRow::builder()
+            .title("Log File")
+            .subtitle(glib::markup_escape_text(&crate::logging::log_path().display().to_string()).as_str())
+            .build();
+        let b = self.button("Open", Command::OpenLog);
+        b.set_sensitive(v.detailed_logging || crate::logging::log_path().exists());
+        open.add_suffix(&b);
+        trouble.add(&open);
+
         let start = adw::PreferencesGroup::builder().title("Startup").build();
         start.add(&self.switch_row("Start Airway at Login", None, v.autostart, Command::ToggleAutostart));
         start.add(&self.switch_row("Start in the Tray", Some("Don't open this window when Airway starts"), v.start_in_tray, Command::ToggleStartInTray));
@@ -433,6 +437,7 @@ impl AppWindow {
             Command::ToggleKeepRunning,
         ));
         groups.push(start);
+        groups.push(trouble);
 
         Self::replace_groups(&self.settings, &self.settings_groups, groups);
     }
@@ -447,11 +452,10 @@ impl AppWindow {
             labels.push(i.describe());
         }
         // A chosen interface that's gone (unplugged) stays listed.
-        if let Some(n) = &v.network {
-            if !names.iter().any(|x| x.as_deref() == Some(n.as_str())) {
-                names.push(Some(n.clone()));
-                labels.push(format!("{n} (not connected)"));
-            }
+        if let Some(n) = &v.network
+            && !names.iter().any(|x| x.as_deref() == Some(n.as_str())) {
+            names.push(Some(n.clone()));
+            labels.push(format!("{n} (not connected)"));
         }
         let list = gtk::StringList::new(&labels.iter().map(String::as_str).collect::<Vec<_>>());
         let row = adw::ComboRow::builder().title("Network").subtitle("Where Airway receives and finds devices").model(&list).build();
@@ -463,5 +467,46 @@ impl AppWindow {
             }
         });
         row
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio_out::AirPlaySink;
+
+    fn v() -> View {
+        View {
+            devices: vec![
+                AirPlaySink { node: "k".into(), label: "Kitchen".into(), ip: None, port: 7000, model: "LG".into(), args: None },
+                AirPlaySink { node: "tv".into(), label: "Den".into(), ip: None, port: 7000, model: "AppleTV14,1".into(), args: None },
+            ],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn device_subtitles_say_what_is_happening() {
+        let mut v = v();
+        assert_eq!(destination_subtitle(&v, "k", "AirPlay"), "AirPlay");
+        v.targets.push("k".into());
+        assert_eq!(destination_subtitle(&v, "k", "AirPlay"), "Playing");
+        v.targets.clear();
+        v.refused.insert("k".into(), ("blocked by its settings".into(), String::new()));
+        assert_eq!(destination_subtitle(&v, "k", "AirPlay"), "Refused: blocked by its settings");
+        v.refused.clear();
+        v.failed.insert("k".into());
+        assert!(destination_subtitle(&v, "k", "AirPlay").contains("try again"));
+    }
+
+    #[test]
+    fn tv_subtitles() {
+        let mut v = v();
+        assert_eq!(tv_subtitle(&v, "tv", "AppleTV14,1"), "Apple TV");
+        assert_eq!(tv_subtitle(&v, "x", "AppleTV3,2"), "Computer running Airway");
+        v.mirroring.push(("tv".into(), false));
+        assert_eq!(tv_subtitle(&v, "tv", "AppleTV14,1"), "Starting…");
+        v.mirroring[0].1 = true;
+        assert_eq!(tv_subtitle(&v, "tv", "AppleTV14,1"), "Mirroring");
     }
 }

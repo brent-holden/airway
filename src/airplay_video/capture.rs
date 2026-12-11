@@ -53,15 +53,14 @@ async fn portal_call(
         .build();
     let mut stream = MessageStream::for_match_rule(rule, conn, Some(4)).await?;
     let _: OwnedObjectPath = proxy.call(method, &args).await.with_context(|| format!("portal {method}"))?;
-    while let Some(Ok(msg)) = stream.next().await {
-        let (code, results): (u32, HashMap<String, OwnedValue>) = msg.body().deserialize()?;
-        return match code {
-            0 => Ok(results),
-            1 => bail!("screen sharing was cancelled"),
-            _ => bail!("screen sharing failed"),
-        };
+    // The portal answers once, with a Response signal on the request path.
+    let Some(Ok(msg)) = stream.next().await else { bail!("no answer from the screen-sharing portal") };
+    let (code, results): (u32, HashMap<String, OwnedValue>) = msg.body().deserialize()?;
+    match code {
+        0 => Ok(results),
+        1 => bail!("screen sharing was cancelled"),
+        _ => bail!("screen sharing failed"),
     }
-    bail!("no answer from the screen-sharing portal")
 }
 
 /// Shows the screen/window picker and returns the chosen stream. Nothing is
@@ -271,18 +270,15 @@ impl Mirror {
     /// Waits until the first segments exist (Apple TV needs a playlist).
     pub async fn wait_ready(&self) -> Result<()> {
         for _ in 0..80 {
-            if let Ok(p) = std::fs::read_to_string(self.dir.join("live.m3u8")) {
-                if p.matches("#EXTINF").count() >= 2 {
-                    return Ok(());
-                }
+            if let Ok(p) = std::fs::read_to_string(self.dir.join("live.m3u8"))
+                && p.matches("#EXTINF").count() >= 2 {
+                return Ok(());
             }
-            if let Some(bus) = self.pipeline.bus() {
-                if let Some(msg) = bus.pop_filtered(&[gst::MessageType::Error]) {
-                    if let gst::MessageView::Error(e) = msg.view() {
-                        bail!("screen encoder: {}", e.error());
-                    }
+            if let Some(bus) = self.pipeline.bus()
+                && let Some(msg) = bus.pop_filtered(&[gst::MessageType::Error])
+                    && let gst::MessageView::Error(e) = msg.view() {
+                    bail!("screen encoder: {}", e.error());
                 }
-            }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
         bail!("the screen encoder produced no video")
@@ -399,4 +395,53 @@ fn parse_range(v: &str) -> Option<(usize, Option<usize>)> {
     let r = v.strip_prefix("bytes=")?;
     let (a, b) = r.split_once('-')?;
     Some((a.trim().parse().ok()?, b.trim().parse().ok()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn get(port: u16, path: &str) -> String {
+        let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        s.write_all(format!("GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+        let mut out = vec![];
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(300), s.read_to_end(&mut out)).await;
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    /// The stream server: only allowed TVs (and loopback) get files, only
+    /// under the token, and fetches are counted per TV.
+    #[tokio::test]
+    async fn serves_allowed_tvs_and_counts_per_tv() {
+        let dir = std::env::temp_dir().join(format!("airway-capture-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("live.m3u8"), "#EXTM3U\n").unwrap();
+        std::fs::write(dir.join("seg00001.ts"), vec![0x47u8; 188]).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let allowed: Arc<Mutex<std::collections::HashSet<IpAddr>>> = Default::default();
+        let stats: Arc<Stats> = Default::default();
+        let task = tokio::spawn(serve(listener, dir.clone(), "tok".into(), allowed.clone(), stats.clone()));
+
+        // Loopback is allowed (local tests); right token required.
+        assert!(get(port, "/tok/live.m3u8").await.starts_with("HTTP/1.1 200"));
+        assert!(get(port, "/tok/seg00001.ts").await.starts_with("HTTP/1.1 200"));
+        assert!(get(port, "/wrong/live.m3u8").await.starts_with("HTTP/1.1 403"));
+        assert!(get(port, "/tok/../secret").await.starts_with("HTTP/1.1 403"));
+        assert!(get(port, "/tok/missing.ts").await.starts_with("HTTP/1.1 404"));
+        let lo: IpAddr = "127.0.0.1".parse().unwrap();
+        let (connected, segments) = stats.per.lock().unwrap().get(&lo).copied().unwrap();
+        assert!(connected);
+        assert_eq!(segments, 1);
+        task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn byte_ranges() {
+        assert_eq!(parse_range("bytes=0-99"), Some((0, Some(99))));
+        assert_eq!(parse_range("bytes=100-"), Some((100, None)));
+        assert_eq!(parse_range("items=1-2"), None);
+    }
 }

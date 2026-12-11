@@ -18,10 +18,9 @@ impl Identity {
     /// it stable means iOS remembers us between restarts.
     pub fn load_or_create(path: &Path) -> Result<Self> {
         if let Ok(pem) = std::fs::read(path) {
-            if let Ok(key) = PKey::private_key_from_pem(&pem) {
-                if key.id() == Id::ED25519 {
-                    return Ok(Self { key });
-                }
+            if let Ok(key) = PKey::private_key_from_pem(&pem)
+                && key.id() == Id::ED25519 {
+                return Ok(Self { key });
             }
             log::warn!("identity at {} unreadable, regenerating", path.display());
         }

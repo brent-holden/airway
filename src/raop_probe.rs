@@ -168,21 +168,20 @@ async fn probe_inner(ip: IpAddr, port: u16, password: Option<&str>) -> Access {
     if status == 401 && auth_for.is_some() {
         return Access::WrongPassword;
     }
-    if status == 401 {
-        if let (Some(pw), Some(ch)) = (password, challenge.as_deref()) {
-            let auth = authorization(ch, "ANNOUNCE", &url, pw);
-            status = match request(&mut r, &mut w, &announce(cseq, auth), &sdp).await {
-                Ok(s) => s,
-                Err(e) => return Access::Unreachable(e.to_string()),
-            };
-            cseq += 1;
-            if status == 401 {
-                return Access::WrongPassword;
-            }
-            if status == 200 {
-                let _ = request(&mut r, &mut w, &format!("TEARDOWN {url} RTSP/1.0\r\n{}\r\n", common(cseq)), "").await;
-                return Access::OkWithPassword;
-            }
+    if status == 401
+        && let (Some(pw), Some(ch)) = (password, challenge.as_deref()) {
+        let auth = authorization(ch, "ANNOUNCE", &url, pw);
+        status = match request(&mut r, &mut w, &announce(cseq, auth), &sdp).await {
+            Ok(s) => s,
+            Err(e) => return Access::Unreachable(e.to_string()),
+        };
+        cseq += 1;
+        if status == 401 {
+            return Access::WrongPassword;
+        }
+        if status == 200 {
+            let _ = request(&mut r, &mut w, &format!("TEARDOWN {url} RTSP/1.0\r\n{}\r\n", common(cseq)), "").await;
+            return Access::OkWithPassword;
         }
     }
     if status == 200 {

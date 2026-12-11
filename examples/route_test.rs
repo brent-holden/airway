@@ -11,7 +11,7 @@ async fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (a, b) = (args[0].clone(), args[1].clone());
     let original = audio_out::default_sink().await.unwrap();
-    audio_out::apply(&[a.clone()], Some(&original)).await?;
+    audio_out::apply(std::slice::from_ref(&a), Some(&original)).await?;
     settle().await;
     assert_eq!(audio_out::default_sink().await.as_deref(), Some(a.as_str()));
     println!("single target ok");
