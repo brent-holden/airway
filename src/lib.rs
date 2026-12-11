@@ -2,6 +2,7 @@ pub mod airplay_video;
 pub mod audio_out;
 pub mod avahi;
 pub mod cast;
+pub mod app_window;
 pub mod config;
 pub mod desktop;
 pub mod dlna;

@@ -45,12 +45,12 @@ Ubuntu's own codecs cover screen mirroring, so there's nothing else to add.
 
 ### First run
 
-1. Launch **Airway** from the app grid. On GNOME, the tray icon needs the *AppIndicator and KStatusNotifierItem Support* extension (`gnome-shell-extension-appindicator`).
-2. If the top of the tray menu shows 🛑 or ⚠️ warnings about the firewall, click **❗ Fix firewall…**. The RPM fixes it after asking for your password; the Flatpak shows a command to paste into a terminal.
+1. Launch **Airway** from the app grid. Its window opens. Airway keeps running when you close the window; open it again from the app grid. On GNOME, a tray icon is also available with the *AppIndicator and KStatusNotifierItem Support* extension (`gnome-shell-extension-appindicator`).
+2. If the top of the window or tray menu shows 🛑 or ⚠️ warnings about the firewall, click **Fix firewall…**. The RPM fixes it after asking for your password; the Flatpak shows a command to paste into a terminal.
 
 ## Using Airway
 
-Everything happens in the tray menu.
+Everything is in the Airway window, and in the tray menu if you have the tray icon (left-click the icon to open the window). With **Start Airway at login**, it starts in the background without opening the window.
 
 | icon | meaning |
 |---|---|
@@ -62,7 +62,9 @@ Everything happens in the tray menu.
 | 🛑 | the firewall blocks something: click **❗ Fix firewall…** |
 | ⚠️ | something else needs attention: see **Show details…** |
 
-**Send audio to.** Tick one or more speakers to play your desktop audio there, and **This computer** to bring it back. Chromecasts play in sync with each other; AirPlay and Chromecast together can't be synced. Expect about 2 s of delay to AirPlay and 3–5 s to Chromecast, so it suits music better than video.
+**Send audio to.** Tick one or more speakers to play your desktop audio there, and **This computer** to bring it back. In the window, each speaker you're sending to has its own volume slider; your keyboard's volume keys change the volume of everything you're sending to. Chromecasts play in sync with each other; AirPlay and Chromecast together can't be synced. Expect about 2 s of delay to AirPlay and 3–5 s to Chromecast, so it suits music better than video. **Settings → Low-latency AirPlay 2 to speakers** (experimental) streams to AirPlay speakers the way Airway streams to Apple TVs, with much less delay; a speaker that can't do it is sent audio the usual way.
+
+HomePods and Macs on version 27 refuse the older AirPlay that PipeWire uses, so Airway always streams to them with AirPlay 2. They need their AirPlay access set to *Anyone on the Same Network*: for a HomePod, in the Home app under *Home Settings → Allow Speakers & TV Access*; for a Mac, in *System Settings → General → AirDrop & Handoff → AirPlay Receiver*.
 
 **Mirror screen to.** Pick an Apple TV, or another computer running Airway with its receiver on, then choose your screen or a window in GNOME's sharing dialog. Your desktop sound goes with it. Click it again to stop. If the other computer has a receiver PIN, Airway asks for it once.
 
@@ -108,7 +110,7 @@ Airway checks for common problems itself and lists them at the top of the tray m
 | 🛑 *Firewall blocks…* | Click **❗ Fix firewall…**. The receiver's rules only cover the network they were set up on, so after you move to another one, Airway notifies you and its **Fix firewall…** button sets them up again. |
 | No speakers or TVs show up | Usually the firewall blocking Bonjour (mDNS); the top of the menu says if so, and **❗ Fix firewall…** opens it. Devices appear within 30 seconds of it opening. Otherwise, check that this computer is on the same network as your devices (not a guest Wi-Fi). |
 | ⚠️ *The firewall (ufw) may block Airway* (Ubuntu) | Airway can't read ufw's rules. If you've turned ufw on, click **❗ Fix firewall…**. The warning clears once a TV or Chromecast has streamed from your computer. |
-| An Apple device says *403 Forbidden* | Apple devices on version 27 only accept paired senders. Apple TVs work once paired (click them); HomePods and Macs on 27 aren't supported yet. On older versions, set *Allow Access* to *Anyone on the Same Network*. |
+| An Apple device says *403 Forbidden* | Apple TVs on tvOS 27 only accept paired senders: click one to pair. HomePods and Macs are streamed with AirPlay 2, which needs their access setting at *Anyone on the Same Network* (see *Send audio to* above); with *Only People Sharing This Home* they refuse this computer. |
 | An iPad's mirrored screen is garbled | The RPM needs RPM Fusion's H.264 decoder: `sudo dnf install libavcodec-freeworld`. |
 | The iPad doesn't list Airway | Check that the receiver is on (🟢) and the iPad is on the same network. |
 | An Android app doesn't list Airway | Check that the receiver is on (🟢) and the firewall allows the receiver (the top of the menu says if not). Some apps only search when opened: reopen the app. |

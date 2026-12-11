@@ -9,7 +9,7 @@ async fn main() -> anyhow::Result<()> {
     let id = airplay_video::device_id(&dev).unwrap();
     let cred = Pairings::load().get(&id).cloned().ok_or_else(|| anyhow::anyhow!("not paired"))?;
     let iface = airway::net::default_route().map(|(i, _)| i);
-    match Ap2Sink::start(std::net::SocketAddr::new(dev.ip.unwrap(), dev.port), iface.as_deref(), &cred, &id, &name, "Airway test", None).await {
+    match Ap2Sink::start(std::net::SocketAddr::new(dev.ip.unwrap(), dev.port), iface.as_deref(), Some(&cred), &id, &name, "Airway test", None).await {
         Ok(s) => {
             println!("audio stream accepted; streaming silence for 6 s");
             tokio::time::sleep(std::time::Duration::from_secs(6)).await;

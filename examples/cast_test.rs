@@ -30,6 +30,7 @@ async fn main() -> anyhow::Result<()> {
             Some(ev) = rx.recv() => match ev {
                 CastEvent::Playing { .. } => { playing = true; println!("PLAYING on {}", dev.name); }
                 CastEvent::Ended { reason, .. } => { println!("ENDED: {reason:?}"); break; }
+                CastEvent::Volume { level, .. } => println!("volume {level:.2}"),
             }
         }
     }

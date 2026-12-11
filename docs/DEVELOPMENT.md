@@ -31,6 +31,8 @@ Building, packaging, how Airway works inside, and how to test it. For using Airw
 - **Stalls:** Airway never pauses the TV, so if the TV reports *paused* after playback started, Airway asks it to play again.
 - **Require Password:** the TV's Digest challenges are answered with the saved password.
 
+**AirPlay 2 to speakers.** HomePods and Macs on version 27 answer PipeWire's RAOP with 403, so they're streamed with the same AirPlay 2 realtime audio as Apple TVs (`Ap2Sink`), after *transient* pairing instead of a saved one: `/pair-setup` with `X-Apple-HKP: 4`, flag `0x10` in M1, the fixed code 3939, and no M5/M6; the SRP session key is the shared secret for the control and event channel keys. The **Low-latency AirPlay 2** setting does the same for every AirPlay speaker, falling back to the PipeWire sink when a speaker can't.
+
 **Mirroring to another Airway** (`UrlSession` in `src/airplay_video/session.rs`, `play` in `src/receiver/rtsp.rs`). Airway's receiver presents itself as an Apple TV 3, so senders treat `AppleTV2,*`/`AppleTV3,*` devices as URL receivers: the same live HLS stream as for an Apple TV, sent with the original AirPlay video request, `POST /play` (`Content-Location: <url>`), then `GET /playback-info` as a heartbeat and `POST /stop`. No pairing; a receiver PIN is checked as an RFC 2617 Digest password. The receiver plays the URL with `playbin` in the mirror window. Its `/info` includes an `airway` key with its version. If a device's IPv6 address doesn't answer, the sender looks up its IPv4 address over mDNS.
 
 **Chromecast** (`src/cast/`). Devices are found via `_googlecast._tcp`. Audio goes to a PipeWire null sink (`airway_cast`), which GStreamer encodes to MP3. The stream is served over HTTP on port 8090, at a random URL and only to the devices being cast to. A Cast v2 session (protobuf over TLS, port 8009) launches Google's Default Media Receiver and loads the stream.
@@ -50,6 +52,8 @@ Building, packaging, how Airway works inside, and how to test it. For using Airw
 | `mirror.rs` | the 128-byte-framed, AES-CTR-encrypted video stream; converts AVCC to Annex-B H.264 for GStreamer |
 | `audio.rs` | RTP audio with AES-CBC payloads (AAC-ELD while mirroring, ALAC or AAC for audio-only) |
 | `ntp.rs` | the timing requests iOS expects during a session |
+
+**Window and tray** (`src/app_window.rs`, `src/tray.rs`). Airway is a single-instance GTK application: launching it again activates the running instance, which opens its window. The controller pushes its `View` to the tray and, when it changed, to the window, which rebuilds when anything but volumes changed and otherwise just moves the sliders. Per-speaker volume sets the PipeWire volume of the destination's sink (PipeWire passes it on to AirPlay speakers; an Apple TV's null sink applies it to the audio it streams) or sends Cast `SET_VOLUME` to a Chromecast. `--background` (used by start-at-login) skips opening the window; without a tray host the window always opens.
 
 Video is rendered with `gtk4paintablesink` (GL when available) in a GTK4 window.
 
@@ -86,6 +90,7 @@ cargo run --example url_mirror_test -- 127.0.0.1:7000 10 [PIN]  # mirroring to a
 cargo run --example window_capture_test            # frames GNOME delivers for a picked screen or window
 cargo run --example window_mirror_test             # the real mirroring pipeline on a picked window, no TV
 cargo run --example dlna_test                      # the DLNA renderer end to end, as an Android app would drive it (no window)
+cargo run --example app_window_shot -- out.png      # renders the Airway window with sample devices (mutter --headless keeps it off screen)
 cargo run --example mpris_test                     # the media-controls player (use dbus-run-session -- … for a private bus)
 ```
 
