@@ -200,6 +200,9 @@ struct Controller {
     client_note: u32,
     /// The "firewall blocks Airway" notification (0: none showing).
     fw_note: u32,
+    /// Apple TVs playing the Chromecast stream in their video player:
+    /// node -> (session, address).
+    tv_streams: std::collections::HashMap<String, (session::PlaySession, std::net::IpAddr)>,
     /// AirPlay speakers that refuse the older AirPlay (403) and are streamed
     /// with AirPlay 2.
     ap2_speakers: std::collections::HashSet<String>,
@@ -221,12 +224,18 @@ enum AfterPair {
     Audio,
 }
 
+/// Screen mirroring: one capture and stream, watched by one or more TVs.
 struct MirrorState {
     capture: capture::Mirror,
-    session: session::Mirroring,
     prev_targets: Vec<String>,
+    tvs: Vec<MirrorTv>,
+}
+
+struct MirrorTv {
+    session: session::Mirroring,
     node: String,
     label: String,
+    ip: std::net::IpAddr,
     started: std::time::Instant,
     /// The TV fetched video and reported playing (🟢); until then 🟡.
     confirmed: bool,
@@ -265,6 +274,18 @@ impl Controller {
             Err(e) => log::warn!("listing AirPlay speakers: {e:#}"),
         }
         self.view.interfaces = airway::net::interfaces();
+        self.update_tv_player_view();
+    }
+
+    /// Which listed Apple TVs play audio through their video player.
+    fn update_tv_player_view(&mut self) {
+        self.view.tv_player_audio = self
+            .view
+            .devices
+            .iter()
+            .filter(|d| airplay_video::device_id(d).is_some_and(|id| self.cfg.tv_player_audio.contains(&id)))
+            .map(|d| d.node.clone())
+            .collect();
     }
 
     /// Chromecasts on the chosen network.
@@ -325,6 +346,8 @@ impl Controller {
                 }
             }
         }
+        let mut seen = std::collections::HashSet::new();
+        sinks.retain(|s| seen.insert(s.clone()));
         match audio_out::apply(&sinks, self.cfg.local_sink.as_deref()).await {
             Ok(()) => self.view.targets = applied,
             Err(e) => {
@@ -432,7 +455,7 @@ impl Controller {
     async fn refresh_volumes(&mut self) {
         let targets = self.view.targets.clone();
         self.view.volumes.retain(|k, _| targets.contains(k));
-        for t in targets.iter().filter(|t| !t.starts_with("cast:")) {
+        for t in targets.iter().filter(|t| !t.starts_with("cast:") && !self.tv_streams.contains_key(*t)) {
             if let Some(s) = self.ap2.get(t) {
                 self.view.volumes.insert(t.clone(), s.volume());
                 continue;
@@ -708,13 +731,14 @@ impl Controller {
                 }
             }
             Command::MirrorTo(node) => {
-                if let Err(e) = self.mirror_to(node).await {
+                if let Err(e) = self.mirror_to(node.clone()).await {
                     log::error!("screen mirroring: {e:#}");
-                    self.view.mirroring = None;
+                    self.view.mirroring.retain(|(n, _)| *n != node);
                     self.view.mirror_error = Some(format!("{e:#}"));
                 }
             }
-            Command::StopMirror => self.stop_mirror().await,
+            Command::StopMirror(Some(node)) => self.stop_mirror_to(&node).await,
+            Command::StopMirror(None) => self.stop_mirror().await,
             Command::SubmitPin { node, pin } => {
                 if let Some((n, conn, ps, then, by_password)) = self.pending_pair.take() {
                     if n == node {
@@ -806,6 +830,27 @@ impl Controller {
                             0,
                         )
                         .await;
+                    }
+                }
+            }
+            Command::ToggleTvPlayerAudio(node) => {
+                let id = self.view.devices.iter().find(|d| d.node == node).and_then(airplay_video::device_id);
+                if let Some(id) = id {
+                    if let Some(i) = self.cfg.tv_player_audio.iter().position(|x| *x == id) {
+                        self.cfg.tv_player_audio.remove(i);
+                    } else {
+                        self.cfg.tv_player_audio.push(id);
+                    }
+                    self.cfg.save();
+                    self.update_tv_player_view();
+                    // Re-route it the new way if audio is going there now.
+                    if self.view.targets.contains(&node) {
+                        if let Some(s) = self.ap2.remove(&node) {
+                            s.stop().await;
+                        }
+                        self.stop_tv_stream(&node).await;
+                        let t = self.view.targets.clone();
+                        self.set_targets(t).await;
                     }
                 }
             }
@@ -916,9 +961,12 @@ impl Controller {
         }
     }
 
-    /// Starts mirroring to an Apple TV (pairing first if needed).
+    /// Starts mirroring to an Apple TV or another Airway (pairing first if
+    /// needed). While already mirroring, the TV joins the same stream.
     async fn mirror_to(&mut self, node: String) -> Result<()> {
-        self.stop_mirror().await;
+        if self.mirror.as_ref().is_some_and(|m| m.tvs.iter().any(|t| t.node == node)) {
+            return Ok(());
+        }
         let (dev, addr, iface, id) = self.tv(&node)?;
         let addr = airplay_video::reachable(addr, &dev).await;
         let ip = addr.ip();
@@ -931,30 +979,45 @@ impl Controller {
             None => return self.begin_pairing(node, AfterPair::Mirror).await,
         };
 
-        self.view.mirroring = Some((node.clone(), false));
+        self.view.mirroring.retain(|(n, _)| *n != node);
+        self.view.mirroring.push((node.clone(), false));
         self.view.mirror_failed = None;
         self.view.mirror_error = None;
         self.push_view().await;
-        let cast = capture::pick_screen().await?;
-        // Desktop audio goes to the TV with the picture. Clear leftovers first
-        // (e.g. from a crash): with duplicates, audio and the encoder can end
-        // up on different sinks and the TV gets no sound.
-        unload_mirror_sinks().await;
-        let _ = audio_out::pactl(&[
-            "load-module",
-            "module-null-sink",
-            &format!("sink_name={}", capture::MIRROR_SINK),
-            "sink_properties=device.description=Screen-mirroring",
-            "rate=48000",
-            "channels=2",
-        ])
-        .await;
-        let prev_targets = self.view.targets.clone();
-        let _ = audio_out::apply(&[capture::MIRROR_SINK.to_string()], self.cfg.local_sink.as_deref()).await;
-        let cap = capture::Mirror::start(Some(cast), false, iface.as_deref().unwrap_or("")).await?;
-        cap.wait_ready().await?;
+        if self.mirror.is_none() {
+            let cast = capture::pick_screen().await?;
+            // Desktop audio goes to the TVs with the picture. Clear leftovers
+            // first (e.g. from a crash): with duplicates, audio and the encoder
+            // can end up on different sinks and the TV gets no sound.
+            unload_mirror_sinks().await;
+            let _ = audio_out::pactl(&[
+                "load-module",
+                "module-null-sink",
+                &format!("sink_name={}", capture::MIRROR_SINK),
+                "sink_properties=device.description=Screen-mirroring",
+                "rate=48000",
+                "channels=2",
+            ])
+            .await;
+            let prev_targets = self.view.targets.clone();
+            let _ = audio_out::apply(&[capture::MIRROR_SINK.to_string()], self.cfg.local_sink.as_deref()).await;
+            let cap = match capture::Mirror::start(Some(cast), false, iface.as_deref().unwrap_or("")).await {
+                Ok(c) => c,
+                Err(e) => {
+                    self.restore_after_mirror(prev_targets).await;
+                    return Err(e);
+                }
+            };
+            if let Err(e) = cap.wait_ready().await {
+                cap.stop();
+                self.restore_after_mirror(prev_targets).await;
+                return Err(e);
+            }
+            self.mirror = Some(MirrorState { capture: cap, prev_targets, tvs: vec![] });
+        }
+        let m = self.mirror.as_ref().unwrap();
         let local = iface.as_deref().and_then(|i| airway::net::iface_addr(i, ip)).unwrap_or(ip);
-        let url = cap.url_for(ip, local);
+        let url = m.capture.url_for(ip, local);
         log::info!("mirroring to {} via {url}", dev.label);
         let pw = self.saved_password(&dev);
         let started = match &cred {
@@ -968,10 +1031,12 @@ impl Controller {
         let sess = match started {
             Ok(s) => s,
             Err(e) => {
-                cap.stop();
-                self.restore_after_mirror(prev_targets).await;
+                self.view.mirroring.retain(|(n, _)| *n != node);
+                if let Some(m) = &self.mirror {
+                    m.capture.forget(ip);
+                }
+                self.stop_mirror_if_idle().await;
                 if let Some(p) = e.downcast_ref::<session::PasswordRequired>() {
-                    self.view.mirroring = None;
                     self.ask_password(&node, &dev.label, p.wrong, AfterPair::Mirror).await;
                     return Ok(());
                 }
@@ -980,64 +1045,70 @@ impl Controller {
         };
         // Stay 🟡 until the TV has actually fetched video and is playing
         // (checked every tick); "accepted the request" isn't "working".
-        self.mirror = Some(MirrorState {
-            capture: cap,
+        self.mirror.as_mut().unwrap().tvs.push(MirrorTv {
             session: sess,
-            prev_targets,
-            node: node.clone(),
+            node,
             label: dev.label.clone(),
+            ip,
             started: std::time::Instant::now(),
             confirmed: false,
         });
-        self.view.mirroring = Some((node, false));
         Ok(())
     }
 
-    /// 🟡 → 🟢 once the TV has fetched video and reports playing; 🔴 with
-    /// the reason if that hasn't happened within MIRROR_CONFIRM.
+    /// 🟡 → 🟢 once a TV has fetched video and reports playing; 🔴 with the
+    /// reason if that hasn't happened within MIRROR_CONFIRM (that TV only).
     async fn check_mirror(&mut self) {
         let firewall_blocked = self.view.issues.iter().any(|i| i.fix == diagnose::Fix::Firewall);
         let firewall_maybe = self.view.issues.iter().any(|i| i.fix == diagnose::Fix::FirewallMaybe);
         let Some(m) = self.mirror.as_mut() else { return };
-        if m.confirmed {
-            return;
+        let mut confirmed_now = false;
+        let mut failed: Vec<(String, String, bool)> = vec![];
+        for t in m.tvs.iter_mut().filter(|t| !t.confirmed) {
+            let (connected, segments) = m.capture.fetched(t.ip);
+            if segments > 0 && t.session.has_played() {
+                t.confirmed = true;
+                confirmed_now = true;
+                log::info!("mirroring to {} confirmed ({segments} segments fetched)", t.label);
+                if let Some(e) = self.view.mirroring.iter_mut().find(|(n, _)| *n == t.node) {
+                    e.1 = true;
+                }
+                continue;
+            }
+            if t.started.elapsed() < MIRROR_CONFIRM {
+                continue;
+            }
+            let label = &t.label;
+            let why = if !connected {
+                if firewall_maybe {
+                    format!("{label} couldn't reach this computer to fetch the stream: the firewall (ufw) is probably blocking it. Use Fix firewall…, then try again.")
+                } else if firewall_blocked {
+                    format!("{label} couldn't reach this computer to fetch the stream: the firewall blocks it. Use Fix firewall…, then try again.")
+                } else {
+                    format!("{label} couldn't reach this computer to fetch the stream (TCP port {}). Check the firewall, or a VPN routing your network.", capture::HLS_PORT)
+                }
+            } else if segments == 0 {
+                format!("{label} connected but didn't fetch any video. Try again.")
+            } else {
+                format!("{label} received the stream but didn't start playing. Try again.")
+            };
+            failed.push((t.node.clone(), why, connected));
         }
-        let (connected, segments) = m.capture.fetched();
-        if segments > 0 && m.session.has_played() {
-            m.confirmed = true;
-            log::info!("mirroring to {} confirmed ({segments} segments fetched)", m.label);
-            self.view.mirroring = Some((m.node.clone(), true));
+        if confirmed_now {
             self.view.mirror_error = None;
             self.firewall_works().await;
-            return;
         }
-        if m.started.elapsed() < MIRROR_CONFIRM {
-            return;
-        }
-        let label = m.label.clone();
-        let node = m.node.clone();
-        let why = if !connected {
-            // It couldn't reach us after all: forget any earlier evidence that
-            // the firewall lets devices in.
-            if self.cfg.firewall_verified.take().is_some() {
+        for (node, why, connected) in failed {
+            log::warn!("screen mirroring failed: {why}");
+            if !connected && self.cfg.firewall_verified.take().is_some() {
+                // It couldn't reach us after all: forget any earlier
+                // evidence that the firewall lets devices in.
                 self.cfg.save();
             }
-            if firewall_maybe || matches!(diagnose::firewall_kind().await, diagnose::FirewallKind::Ufw { enabled: None | Some(true) }) {
-                format!("{label} couldn't reach this computer to fetch the stream: the firewall (ufw) is probably blocking it. Use Fix firewall…, then try again.")
-            } else if firewall_blocked {
-                format!("{label} couldn't reach this computer to fetch the stream: the firewall blocks it. Use 🛑 Fix firewall…, then try again.")
-            } else {
-                format!("{label} couldn't reach this computer to fetch the stream (TCP port {}). Check the firewall, or a VPN routing your network.", capture::HLS_PORT)
-            }
-        } else if segments == 0 {
-            format!("{label} connected but didn't fetch any video. Try again.")
-        } else {
-            format!("{label} received the stream but didn't start playing. Try again.")
-        };
-        log::warn!("screen mirroring failed: {why}");
-        self.stop_mirror().await;
-        self.view.mirror_failed = Some(node);
-        self.view.mirror_error = Some(why);
+            self.stop_mirror_to(&node).await;
+            self.view.mirror_failed = Some(node);
+            self.view.mirror_error = Some(why);
+        }
     }
 
     /// Identifies the current network (default-route interface and gateway),
@@ -1070,13 +1141,37 @@ impl Controller {
         unload_mirror_sinks().await;
     }
 
+    /// Stops mirroring to every TV.
     async fn stop_mirror(&mut self) {
-        self.view.mirroring = None;
+        self.view.mirroring.clear();
         if let Some(m) = self.mirror.take() {
             log::info!("stopping screen mirroring");
-            m.session.stop().await;
+            for t in m.tvs {
+                t.session.stop().await;
+            }
             m.capture.stop();
             self.restore_after_mirror(m.prev_targets).await;
+        }
+    }
+
+    /// Stops mirroring to one TV; the others keep going.
+    async fn stop_mirror_to(&mut self, node: &str) {
+        self.view.mirroring.retain(|(n, _)| n != node);
+        if let Some(m) = self.mirror.as_mut() {
+            if let Some(i) = m.tvs.iter().position(|t| t.node == node) {
+                let t = m.tvs.remove(i);
+                log::info!("stopping screen mirroring to {}", t.label);
+                m.capture.forget(t.ip);
+                t.session.stop().await;
+            }
+        }
+        self.stop_mirror_if_idle().await;
+    }
+
+    /// Ends the capture once no TV is watching.
+    async fn stop_mirror_if_idle(&mut self) {
+        if self.mirror.as_ref().is_some_and(|m| m.tvs.is_empty()) {
+            self.stop_mirror().await;
         }
     }
 
@@ -1089,6 +1184,49 @@ impl Controller {
             .filter(|d| airplay_video::is_video_device(d))
             .and_then(airplay_video::device_id)
             .is_some_and(|id| self.pairings.get(&id).is_some())
+    }
+
+    /// Whether an Apple TV's audio plays through its video player (Settings
+    /// → Apple TV Audio).
+    fn tv_player_audio(&self, node: &str) -> bool {
+        self.view
+            .devices
+            .iter()
+            .find(|d| d.node == node)
+            .and_then(airplay_video::device_id)
+            .is_some_and(|id| self.cfg.tv_player_audio.contains(&id))
+    }
+
+    /// Has an Apple TV play the Chromecast MP3 stream in its video player
+    /// (the route mirroring's sound takes, which works when the TV's sound
+    /// goes to a Bluetooth speaker; AirPlay 2 realtime audio doesn't).
+    async fn start_tv_stream(&mut self, node: &str) -> Result<()> {
+        let (dev, addr, iface, id) = self.tv(node)?;
+        let addr = airplay_video::reachable(addr, &dev).await;
+        let cred = self.pairings.get(&id).cloned().ok_or_else(|| anyhow::anyhow!("not paired"))?;
+        let url = self.cast.stream_url(addr.ip(), iface.as_deref().unwrap_or("")).await?;
+        let pw = self.saved_password(&dev);
+        log::info!("{} plays audio through its video player: {url}", dev.label);
+        let sess = session::PlaySession::start(addr, iface.as_deref(), &cred, &url, &self.cfg.receiver_name, pw.as_deref()).await;
+        let sess = match sess {
+            Ok(s) => s,
+            Err(e) => {
+                self.cast.revoke(addr.ip());
+                self.cast.set_external(self.tv_streams.len()).await;
+                return Err(e);
+            }
+        };
+        self.tv_streams.insert(node.to_string(), (sess, addr.ip()));
+        self.cast.set_external(self.tv_streams.len()).await;
+        Ok(())
+    }
+
+    async fn stop_tv_stream(&mut self, node: &str) {
+        if let Some((sess, ip)) = self.tv_streams.remove(node) {
+            sess.stop().await;
+            self.cast.revoke(ip);
+        }
+        self.cast.set_external(self.tv_streams.len()).await;
     }
 
     /// Speakers streamed with AirPlay 2 (transient pairing) rather than
@@ -1143,9 +1281,27 @@ impl Controller {
                 s.stop().await;
             }
         }
+        // Apple TVs playing through their video player, no longer selected.
+        let gone: Vec<String> = self.tv_streams.keys().filter(|n| !nodes.contains(n)).cloned().collect();
+        for n in gone {
+            self.stop_tv_stream(&n).await;
+        }
         let mut out = vec![];
         let mut failed: Vec<(String, String)> = vec![];
         for node in nodes {
+            if self.is_paired_tv(node) && self.tv_player_audio(node) {
+                if !self.tv_streams.contains_key(node) {
+                    if let Err(e) = self.start_tv_stream(node).await {
+                        let label = self.view.devices.iter().find(|d| &d.node == node).map(|d| d.label.clone()).unwrap_or_default();
+                        failed.push((node.clone(), format!("{label}: {e:#}")));
+                        continue;
+                    }
+                }
+                if !out.iter().any(|s| s == CAST_SINK) {
+                    out.push(CAST_SINK.to_string());
+                }
+                continue;
+            }
             if let Some(s) = self.ap2.get(node) {
                 out.push(s.sink.clone());
                 continue;
@@ -1526,6 +1682,7 @@ async fn controller(
         fw_note: 0,
         prompts_tx,
         ap2_speakers: Default::default(),
+        tv_streams: Default::default(),
         asking: Default::default(),
         ui_view: Default::default(),
         network: None,
@@ -1650,18 +1807,36 @@ async fn controller(
             Some(p) = prompts_rx.recv() => c.ask_allow(p).await,
             Some(ev) = cast_rx.recv() => c.cast_event(ev).await,
             Some(d) = casts_rx.recv() => c.set_casts(d),
-            _ = mirror_tick.tick(), if c.mirror.is_some() => {
-                let failed = match c.mirror.as_mut() {
-                    Some(m) => m.session.tick().await.err(),
-                    None => None,
-                };
-                if let Some(e) = failed {
-                    log::warn!("screen mirroring ended: {e:#}");
-                    c.stop_mirror().await;
-                    c.view.mirror_error = Some(format!("Mirroring stopped: {e:#}"));
-                } else {
-                    c.check_mirror().await;
+            _ = mirror_tick.tick(), if c.mirror.is_some() || !c.tv_streams.is_empty() => {
+                // Apple TVs playing audio through their video player: keep
+                // them alive (and playing); drop one whose session ended.
+                let mut dead = vec![];
+                for (node, (sess, _)) in c.tv_streams.iter_mut() {
+                    if let Err(e) = sess.tick().await {
+                        dead.push((node.clone(), e));
+                    }
                 }
+                for (node, e) in dead {
+                    log::warn!("audio through {node}'s video player ended: {e:#}");
+                    let t: Vec<String> = c.view.targets.iter().filter(|n| **n != node).cloned().collect();
+                    c.stop_tv_stream(&node).await;
+                    c.set_targets(t).await;
+                    c.view.audio_error = Some(format!("Audio stopped: {e:#}"));
+                }
+                let mut ended = vec![];
+                if let Some(m) = c.mirror.as_mut() {
+                    for t in m.tvs.iter_mut() {
+                        if let Err(e) = t.session.tick().await {
+                            ended.push((t.node.clone(), t.label.clone(), e));
+                        }
+                    }
+                }
+                for (node, label, e) in ended {
+                    log::warn!("screen mirroring to {label} ended: {e:#}");
+                    c.stop_mirror_to(&node).await;
+                    c.view.mirror_error = Some(format!("Mirroring to {label} stopped: {e:#}"));
+                }
+                c.check_mirror().await;
             }
             _ = tick.tick() => {
                 c.refresh_volumes().await;
@@ -1730,6 +1905,10 @@ async fn controller(
     log::info!("shutting down");
     if !c.view.targets.is_empty() {
         let _ = audio_out::apply(&[], c.cfg.local_sink.as_deref()).await;
+    }
+    let tvs: Vec<String> = c.tv_streams.keys().cloned().collect();
+    for n in tvs {
+        c.stop_tv_stream(&n).await;
     }
     c.cast.shutdown().await;
     c.stop_mirror().await;

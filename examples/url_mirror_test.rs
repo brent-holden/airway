@@ -37,10 +37,10 @@ async fn main() -> anyhow::Result<()> {
     for i in 1..=secs {
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         s.tick().await?;
-        let (connected, segments) = m.fetched();
+        let (connected, segments) = m.fetched(addr.ip());
         println!("{i:>3}s  receiver connected: {connected}  segments fetched: {segments}");
     }
-    let (_, segments) = m.fetched();
+    let (_, segments) = m.fetched(addr.ip());
     s.stop().await;
     m.stop();
     let mods = airway::audio_out::pactl(&["list", "short", "modules"]).await.unwrap_or_default();

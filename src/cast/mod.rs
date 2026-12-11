@@ -9,7 +9,7 @@ use discovery::CastDevice;
 use protocol::{NS_CONNECTION, NS_HEARTBEAT, NS_MEDIA, NS_RECEIVER};
 use serde_json::json;
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 use stream::Streamer;
 use tokio::sync::{mpsc, oneshot};
@@ -37,13 +37,16 @@ struct Session {
 
 pub struct CastManager {
     streamer: Option<Streamer>,
+    /// Apple TVs playing the stream through their video player: the
+    /// stream must stay up for them even with no Cast sessions.
+    external: usize,
     sessions: HashMap<String, Session>,
     events: mpsc::UnboundedSender<CastEvent>,
 }
 
 impl CastManager {
     pub fn new(events: mpsc::UnboundedSender<CastEvent>) -> Self {
-        Self { streamer: None, sessions: HashMap::new(), events }
+        Self { streamer: None, external: 0, sessions: HashMap::new(), events }
     }
 
     /// Make sure the null sink + encoder + HTTP server are up (call before
@@ -77,12 +80,37 @@ impl CastManager {
             let task = tokio::spawn(run_session(dev.clone(), url, self.events.clone(), stop_rx, vol_rx, hub));
             self.sessions.insert(dev.id.clone(), Session { device: dev.clone(), stop: Some(stop_tx), volume: vol_tx, task });
         }
-        if self.sessions.is_empty() {
+        self.stop_if_unused().await;
+        Ok(())
+    }
+
+    async fn stop_if_unused(&mut self) {
+        if self.sessions.is_empty() && self.external == 0 {
             if let Some(s) = self.streamer.take() {
                 s.stop().await;
             }
         }
-        Ok(())
+    }
+
+    /// The stream's URL for a non-Cast player (an Apple TV playing it in its
+    /// video player), starting the stream if needed.
+    pub async fn stream_url(&mut self, device: IpAddr, iface: &str) -> Result<String> {
+        self.ensure_stream().await?;
+        self.streamer.as_ref().unwrap().url_for(device, iface).await
+    }
+
+    /// Stops serving the stream to a non-Cast player.
+    pub fn revoke(&self, device: IpAddr) {
+        if let Some(s) = &self.streamer {
+            s.revoke(device);
+        }
+    }
+
+    /// How many non-Cast players use the stream (it stops when none do and
+    /// no Chromecast is casting).
+    pub async fn set_external(&mut self, n: usize) {
+        self.external = n;
+        self.stop_if_unused().await;
     }
 
     /// Sets a casting device's volume (0.0-1.0).

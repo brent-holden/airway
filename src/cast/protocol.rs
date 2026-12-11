@@ -147,10 +147,12 @@ pub async fn connect(addr: SocketAddr, iface: Option<&str>) -> Result<(CastWrite
     let _ = tcp.set_nodelay(true);
     let mut b = SslConnector::builder(SslMethod::tls())?;
     b.set_verify(SslVerifyMode::NONE); // Cast devices use self-signed certs
-    // Follow the system crypto policy where one exists (Fedora/RHEL); other
-    // OpenSSL builds (e.g. the Flatpak runtime) don't know PROFILE=SYSTEM.
-    if b.set_cipher_list("PROFILE=SYSTEM").is_err() {
-        log::debug!("no system crypto policy; using OpenSSL defaults");
+    // Follow the system crypto policy where one exists (Fedora/RHEL). Other
+    // OpenSSL builds (e.g. the Flatpak runtime's) don't know PROFILE=SYSTEM,
+    // and trying it there leaves a broken cipher list that newer Google
+    // speakers reject ("handshake failure"), so check on a scratch context.
+    if system_profile_known() {
+        let _ = b.set_cipher_list("PROFILE=SYSTEM");
     }
     let ssl = b.build().configure()?.verify_hostname(false).use_server_name_indication(false).into_ssl("cast")?;
     let mut stream = SslStream::new(ssl, tcp)?;
@@ -159,6 +161,12 @@ pub async fn connect(addr: SocketAddr, iface: Option<&str>) -> Result<(CastWrite
     let (tx, rx) = mpsc::channel(32);
     tokio::spawn(read_loop(r, tx));
     Ok((CastWriter { w }, rx))
+}
+
+/// Whether this OpenSSL has a system crypto policy (PROFILE=SYSTEM).
+fn system_profile_known() -> bool {
+    static KNOWN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *KNOWN.get_or_init(|| SslConnector::builder(SslMethod::tls()).is_ok_and(|mut b| b.set_cipher_list("PROFILE=SYSTEM").is_ok()))
 }
 
 async fn read_loop(mut r: ReadHalf<SslStream<TcpStream>>, tx: mpsc::Sender<CastMessage>) {
