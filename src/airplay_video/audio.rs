@@ -38,6 +38,22 @@ fn ts_to_ntp(ts: u64) -> u64 {
     ((ts << 16) / RATE) << 16
 }
 
+/// The wall clock in samples since the NTP epoch: the timeline every
+/// Apple TV's stream is placed on, so several play in step.
+fn wall_samples() -> u64 {
+    ((ntp_now() >> 16) * RATE) >> 16
+}
+
+/// How far a stream's sample counter may drift from the wall clock before
+/// it's pulled back (10 ms).
+const MAX_DRIFT: i64 = RATE as i64 / 100;
+
+/// AirPlay volume in dB for a 0.0-1.0 level: -30 dB (quietest) to 0 dB,
+/// -144 for mute.
+pub fn volume_db(level: f64) -> f64 {
+    if level < 0.005 { -144.0 } else { -30.0 + 30.0 * level.clamp(0.0, 1.0) }
+}
+
 pub struct Ap2Sink {
     pub sink: String,
     module_id: Option<String>,
@@ -45,6 +61,9 @@ pub struct Ap2Sink {
     base: Arc<tokio::sync::Mutex<Option<Base>>>,
     tasks: Vec<JoinHandle<()>>,
     pub label: String,
+    uri: String,
+    /// The device's own volume (0.0-1.0), as last set.
+    volume: Mutex<f64>,
 }
 
 fn sink_name(id: &str) -> String {
@@ -104,7 +123,8 @@ impl Ap2Sink {
         let data_port = stream.get("dataPort").and_then(Value::as_unsigned_integer).context("no dataPort")? as u16;
         let remote_control = stream.get("controlPort").and_then(Value::as_unsigned_integer).unwrap_or(0) as u16;
         base.record().await?;
-        // Volume: full; the user's volume is applied before the sink.
+        // Volume: full to start; the window's slider then sets the
+        // device's own volume (set_volume).
         let _ = base
             .conn
             .request("SET_PARAMETER", &uri, "RTSP/1.0", "", Some("text/parameters"), b"volume: 0.000000\r\n")
@@ -150,8 +170,12 @@ impl Ap2Sink {
         data_sock.connect(SocketAddr::new(addr.ip(), data_port)).await?;
         let control = Arc::new(control);
 
-        // Stream clock: start at "now" in samples, as pyatv does.
-        let start_ts = (ntp_now() >> 16) * RATE >> 16;
+        // Stream clock: samples on the wall-clock timeline (see wall_samples).
+        // `head` is re-anchored when the first audio arrives, then kept
+        // within MAX_DRIFT of the wall clock, so every Apple TV fed the same
+        // audio (a multi-room combine sink) is told to play it at the same
+        // moment.
+        let start_ts = wall_samples();
         let head = Arc::new(Mutex::new(start_ts));
         let mut tasks = vec![];
 
@@ -162,7 +186,13 @@ impl Ap2Sink {
             let mut seq: u16 = 0;
             let mut counter: u64 = 0;
             let mut first = true;
+            // Smoothed (head - wall clock), in samples.
+            let mut drift: f64 = 0.0;
             while let Some(chunk) = rx.recv().await {
+                if first {
+                    // Audio is arriving now: this is where it belongs.
+                    *h.lock().unwrap() = wall_samples().max(start_ts);
+                }
                 pending.extend(chunk);
                 while pending.len() >= PACKET_BYTES {
                     let audio: Vec<u8> = pending.drain(..PACKET_BYTES).collect();
@@ -185,7 +215,18 @@ impl Ap2Sink {
                     first = false;
                     seq = seq.wrapping_add(1);
                     counter += 1;
-                    *h.lock().unwrap() += FRAMES as u64;
+                    let mut head = h.lock().unwrap();
+                    *head += FRAMES as u64;
+                    // The capture clock drifts from the wall clock (and
+                    // packets come in bursts): follow the wall clock
+                    // smoothly, and step back onto it past MAX_DRIFT.
+                    let err = *head as i64 - wall_samples() as i64;
+                    drift = drift * 0.98 + err as f64 * 0.02;
+                    if counter > 125 && drift.abs() > MAX_DRIFT as f64 {
+                        log::debug!("AirPlay 2 stream {:.1} ms off the wall clock; correcting", drift * 1000.0 / RATE as f64);
+                        *head = (*head as i64 - drift as i64).max(start_ts as i64) as u64;
+                        drift = 0.0;
+                    }
                 }
             }
         }));
@@ -232,7 +273,26 @@ impl Ap2Sink {
         }));
 
         log::info!("paired AirPlay audio to {label} ready (sink {sink})");
-        Ok(Self { sink, module_id, pipeline, base, tasks, label: label.to_string() })
+        Ok(Self { sink, module_id, pipeline, base, tasks, label: label.to_string(), uri, volume: Mutex::new(1.0) })
+    }
+
+    /// Sets the device's own volume (what its remote changes), 0.0-1.0.
+    pub async fn set_volume(&self, level: f64) -> Result<()> {
+        let level = level.clamp(0.0, 1.0);
+        let body = format!("volume: {:.6}\r\n", volume_db(level));
+        let mut g = self.base.lock().await;
+        let base = g.as_mut().context("the session has ended")?;
+        let r = base.conn.request("SET_PARAMETER", &self.uri, "RTSP/1.0", "", Some("text/parameters"), body.as_bytes()).await?;
+        if r.status != 200 {
+            bail!("the device refused the volume ({})", r.status);
+        }
+        *self.volume.lock().unwrap() = level;
+        Ok(())
+    }
+
+    /// The device's volume as last set (0.0-1.0).
+    pub fn volume(&self) -> f64 {
+        *self.volume.lock().unwrap()
     }
 
     /// False if the session died (e.g. the Apple TV went to sleep).
@@ -252,5 +312,25 @@ impl Ap2Sink {
             let _ = crate::audio_out::pactl(&["unload-module", &id]).await;
         }
         log::info!("stopped paired AirPlay audio to {}", self.label);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn volume_and_timeline() {
+        assert_eq!(volume_db(0.0), -144.0);
+        assert_eq!(volume_db(1.0), 0.0);
+        assert_eq!(volume_db(0.5), -15.0);
+        // The wall-clock timeline: about RATE samples per second.
+        let a = wall_samples();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let d = wall_samples() - a;
+        assert!((4_000..=5_500).contains(&d), "{d}");
+        // NTP time of a timeline position matches the wall clock it came from.
+        let now = ntp_now() >> 32;
+        assert!(((ts_to_ntp(wall_samples()) >> 32) as i64 - now as i64).abs() <= 1);
     }
 }
