@@ -120,6 +120,15 @@ impl Controller {
                 self.firewall_works().await;
                 let covered = self.cast_cover.get(&id).cloned().unwrap_or_else(|| vec![id.clone()]);
                 self.view.cast_playing.extend(covered.iter().map(|c| tray::cast_key(c)));
+                // Back after dropping out.
+                for c in &covered {
+                    let key = tray::cast_key(c);
+                    if self.dropped.remove(&key).is_some() {
+                        log::info!("reconnected {key}");
+                        self.view.audio_error = None;
+                    }
+                }
+                self.view.reconnecting.retain(|k| self.dropped.contains_key(k));
             }
             CastEvent::Ended { id, name, reason } => {
                 self.cast.ended(&id);
@@ -129,8 +138,21 @@ impl Controller {
                     let t: Vec<String> = self.view.targets.iter().filter(|k| !keys.contains(k)).cloned().collect();
                     self.set_targets(t).await;
                 }
-                if let Some(r) = reason {
-                    self.view.audio_error = Some(format!("{name}: {r}"));
+                match reason {
+                    // Lost rather than stopped by someone: reconnect.
+                    Some(r) if !reconnect::ended_on_purpose(&r) => {
+                        log::info!("{name}: {r}");
+                        self.view.audio_error = Some(format!("{name} dropped out ({r}); reconnecting…"));
+                        self.note_dropped(&keys);
+                    }
+                    Some(r) => {
+                        // Someone else chose: don't reconnect these.
+                        for k in &keys {
+                            self.forget_dropped(Some(k));
+                        }
+                        self.view.audio_error = Some(format!("{name}: {r}"));
+                    }
+                    None => {}
                 }
             }
             CastEvent::Volume { id, level } => {

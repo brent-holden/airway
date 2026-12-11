@@ -254,9 +254,11 @@ impl AppWindow {
             let kind = if key.starts_with("cast:") { "Chromecast" } else { "AirPlay" };
             let selected = v.targets.contains(&key);
             let busy = v.pending.contains(&key);
+            let reconnecting = !selected && v.reconnecting.contains(&key);
             let subtitle = match (busy, selected) {
                 (true, true) => "Stopping…".to_string(),
                 (true, false) => "Connecting…".to_string(),
+                _ if reconnecting => "Dropped out. Reconnecting…".to_string(),
                 _ => destination_subtitle(v, &key, kind),
             };
             let row = adw::ActionRow::builder().title(glib::markup_escape_text(&name).as_str()).subtitle(glib::markup_escape_text(&subtitle).as_str()).build();
@@ -267,7 +269,7 @@ impl AppWindow {
                 row.add_suffix(&self.volume_slider(&key, v.volumes.get(&key).copied().unwrap_or(1.0)));
             }
             match v.destination_light(&key) {
-                _ if busy => row.add_suffix(&adw::Spinner::new()),
+                _ if busy || reconnecting => row.add_suffix(&adw::Spinner::new()),
                 Light::Connecting => row.add_suffix(&adw::Spinner::new()),
                 Light::On => row.add_suffix(&gtk::Image::from_icon_name("object-select-symbolic")),
                 _ => {}

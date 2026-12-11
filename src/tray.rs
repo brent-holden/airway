@@ -87,6 +87,8 @@ pub struct View {
     pub network: Option<String>,
     pub interfaces: Vec<crate::net::NetIface>,
     pub airplay2_speakers: bool,
+    /// Destinations that dropped out and are being reconnected.
+    pub reconnecting: std::collections::HashSet<String>,
     /// Destinations being started or stopped right now.
     pub pending: std::collections::HashSet<String>,
     /// Destination key -> volume (0.0-1.0), for destinations being sent to.
@@ -183,6 +185,7 @@ impl View {
             || self.needs_password != o.needs_password
             || self.cast_playing != o.cast_playing
             || self.pending != o.pending
+            || self.reconnecting != o.reconnecting
             || self.mirroring != o.mirroring
             || self.mirror_failed != o.mirror_failed
             || self.unpaired_tvs != o.unpaired_tvs
