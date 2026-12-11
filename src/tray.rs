@@ -24,8 +24,9 @@ pub enum Command {
     ForgetDevices,
     /// Volume (0.0-1.0) of a destination we're sending to.
     SetVolume(String, f64),
-    /// Open the Airway window.
-    ShowWindow,
+    /// Open the Airway window, on the "devices" or "settings" page (None:
+    /// whichever was showing).
+    ShowWindow(Option<&'static str>),
     /// The window was closed.
     WindowClosed,
     /// "Keep running in the background when the window is closed".
@@ -224,7 +225,7 @@ impl Light {
 impl ksni::Tray for Tray {
     /// Left-click on the icon opens the window.
     fn activate(&mut self, _x: i32, _y: i32) {
-        self.send(Command::ShowWindow);
+        self.send(Command::ShowWindow(None));
     }
 
     fn id(&self) -> String {
@@ -269,7 +270,8 @@ impl ksni::Tray for Tray {
     /// Everything is in the window; the menu just opens it.
     fn menu(&self) -> Vec<MenuItem<Self>> {
         vec![
-            action("Settings", "preferences-system-symbolic", Command::ShowWindow),
+            action("Devices", "audio-speakers-symbolic", Command::ShowWindow(Some("devices"))),
+            action("Settings", "preferences-system-symbolic", Command::ShowWindow(Some("settings"))),
             action("About", "help-about-symbolic", Command::About),
             action("Quit", "application-exit-symbolic", Command::Quit),
         ]

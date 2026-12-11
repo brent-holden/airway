@@ -64,8 +64,10 @@ fn main() {
         // Tall enough to show every section.
         w.window().set_default_size(520, 980);
         w.present();
-        if std::env::var("AIRWAY_SHOT_PAGE").as_deref() == Ok("settings") {
-            w.show_page("settings");
+        match std::env::var("AIRWAY_SHOT_PAGE").as_deref() {
+            Ok("settings") => w.show_page("settings"),
+            Ok("about") => airway::help_window::about(Some(w.window().upcast_ref())),
+            _ => {}
         }
         let window = w.window().clone();
         let out = out.clone();

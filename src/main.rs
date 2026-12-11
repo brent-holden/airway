@@ -778,8 +778,8 @@ impl Controller {
                 self.view.autostart = autostart_path().exists();
             }
             Command::SetVolume(key, level) => self.set_volume(&key, level).await,
-            Command::ShowWindow => {
-                let _ = self.ui.send(UiRequest::ShowWindow).await;
+            Command::ShowWindow(page) => {
+                let _ = self.ui.send(UiRequest::ShowWindow(page)).await;
             }
             Command::Refresh => {
                 self.probe_airplay().await;
@@ -1785,7 +1785,7 @@ fn main() -> Result<()> {
     let show_tx = ui_tx.clone();
     app.connect_activate(move |app| {
         if started.replace(true) {
-            let _ = show_tx.try_send(UiRequest::ShowWindow);
+            let _ = show_tx.try_send(UiRequest::ShowWindow(None));
             return;
         }
         let open = !background && !Config::load().start_in_tray;
@@ -1793,7 +1793,7 @@ fn main() -> Result<()> {
             rt_handle.spawn(controller(a, b, c, open));
         }
         if open {
-            let _ = show_tx.try_send(UiRequest::ShowWindow);
+            let _ = show_tx.try_send(UiRequest::ShowWindow(None));
         }
         *hold.borrow_mut() = Some(app.hold());
         let app = app.clone();
@@ -1887,7 +1887,11 @@ fn main() -> Result<()> {
                             let _ = tx.send(Command::FixFirewall);
                         }, recheck);
                     }
-                    UiRequest::ShowAbout => help_window::about(&app),
+                    UiRequest::ShowAbout => {
+                        // Over the Airway window when it's open, else on its own.
+                        let parent = app_window.as_ref().map(|w| w.window().clone()).filter(|w| w.is_visible());
+                        help_window::about(parent.as_ref().map(|w| w.upcast_ref::<gtk::Widget>()));
+                    }
                     UiRequest::AskPin { node, label, password } => {
                         let tx = cmd_tx.clone();
                         help_window::pin(&app, &label, password, move |pin| {
@@ -1925,10 +1929,13 @@ fn main() -> Result<()> {
                             }
                         });
                     }
-                    UiRequest::ShowWindow => {
+                    UiRequest::ShowWindow(page) => {
                         let w = app_window.get_or_insert_with(|| airway::app_window::AppWindow::new(&app, cmd_tx.clone()));
                         if let Some(v) = &last_view {
                             w.update(v);
+                        }
+                        if let Some(p) = page {
+                            w.show_page(p);
                         }
                         w.present();
                     }

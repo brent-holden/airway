@@ -90,8 +90,8 @@ pub enum UiRequest {
     AskPassword { node: String, label: String, wrong: bool, pin: bool },
     /// "Allow this device?" as a dialog (when notifications don't work).
     AskAllow { name: String, detail: String, reply: oneshot::Sender<access::Decision> },
-    /// Open (or raise) the Airway window.
-    ShowWindow,
+    /// Open (or raise) the Airway window, on a page ("devices", "settings").
+    ShowWindow(Option<&'static str>),
     /// The state to show in the Airway window (sent whenever it changes).
     View(Box<crate::tray::View>),
     /// Controller finished shutting down; quit the GTK app.
