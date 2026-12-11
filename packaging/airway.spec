@@ -1,7 +1,7 @@
 %global app_id io.github.brent_holden.Airway
 
 Name:           airway
-Version:        0.11.1
+Version:        0.12.0
 Release:        1%{?dist}
 # GitHub releases group each major.minor: 0.7.0, 0.7.1… are all in "v0.7".
 %global minor_ver %(echo %{version} | cut -d. -f1,2)
@@ -142,6 +142,11 @@ fi
 %{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %changelog
+* Thu Dec 10 2026 Brent Holden - 0.12.0-1
+- Settings → Network: receive and find devices on one interface only
+  (sockets bound to it, Avahi limited to it, firewall set up for it)
+- Settings → Open the window when Airway starts (on by default)
+
 * Thu Dec 10 2026 Brent Holden - 0.11.1-1
 - Tray menu: Settings (opens the window), About, Quit
 

@@ -27,7 +27,7 @@ Each release also has a single-file bundle (`airway-X.Y.Z.flatpak`) on the [rele
 
 ```sh
 sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
-sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.11/airway-0.11.1-1.fc45.x86_64.rpm
+sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.12/airway-0.12.0-1.fc45.x86_64.rpm
 ```
 
 The first line enables [RPM Fusion](https://rpmfusion.org/Configuration), which screen mirroring needs for its video codecs. Audio works without it.
@@ -37,8 +37,8 @@ The first line enables [RPM Fusion](https://rpmfusion.org/Configuration), which 
 For Ubuntu 26.04 LTS and 26.10:
 
 ```sh
-wget https://github.com/brent-holden/airway/releases/download/v0.11/airway_0.11.1-1ubuntu26.04_amd64.deb
-sudo apt install ./airway_0.11.1-1ubuntu26.04_amd64.deb
+wget https://github.com/brent-holden/airway/releases/download/v0.12/airway_0.12.0-1ubuntu26.04_amd64.deb
+sudo apt install ./airway_0.12.0-1ubuntu26.04_amd64.deb
 ```
 
 Ubuntu's own codecs cover screen mirroring, so there's nothing else to add.
