@@ -183,7 +183,7 @@ impl View {
             .map(|s| (s.label.clone(), crate::icons::AIRPLAY, s.node.clone()))
             .chain(self.casts.iter().map(|c| (c.name.clone(), crate::icons::CHROMECAST, cast_key(&c.id))))
             .collect();
-        d.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+        d.sort_by_key(|a| a.0.to_lowercase());
         d
     }
 }

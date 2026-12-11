@@ -53,15 +53,14 @@ async fn portal_call(
         .build();
     let mut stream = MessageStream::for_match_rule(rule, conn, Some(4)).await?;
     let _: OwnedObjectPath = proxy.call(method, &args).await.with_context(|| format!("portal {method}"))?;
-    while let Some(Ok(msg)) = stream.next().await {
-        let (code, results): (u32, HashMap<String, OwnedValue>) = msg.body().deserialize()?;
-        return match code {
-            0 => Ok(results),
-            1 => bail!("screen sharing was cancelled"),
-            _ => bail!("screen sharing failed"),
-        };
+    // The portal answers once, with a Response signal on the request path.
+    let Some(Ok(msg)) = stream.next().await else { bail!("no answer from the screen-sharing portal") };
+    let (code, results): (u32, HashMap<String, OwnedValue>) = msg.body().deserialize()?;
+    match code {
+        0 => Ok(results),
+        1 => bail!("screen sharing was cancelled"),
+        _ => bail!("screen sharing failed"),
     }
-    bail!("no answer from the screen-sharing portal")
 }
 
 /// Shows the screen/window picker and returns the chosen stream. Nothing is
@@ -271,18 +270,15 @@ impl Mirror {
     /// Waits until the first segments exist (Apple TV needs a playlist).
     pub async fn wait_ready(&self) -> Result<()> {
         for _ in 0..80 {
-            if let Ok(p) = std::fs::read_to_string(self.dir.join("live.m3u8")) {
-                if p.matches("#EXTINF").count() >= 2 {
-                    return Ok(());
-                }
+            if let Ok(p) = std::fs::read_to_string(self.dir.join("live.m3u8"))
+                && p.matches("#EXTINF").count() >= 2 {
+                return Ok(());
             }
-            if let Some(bus) = self.pipeline.bus() {
-                if let Some(msg) = bus.pop_filtered(&[gst::MessageType::Error]) {
-                    if let gst::MessageView::Error(e) = msg.view() {
-                        bail!("screen encoder: {}", e.error());
-                    }
+            if let Some(bus) = self.pipeline.bus()
+                && let Some(msg) = bus.pop_filtered(&[gst::MessageType::Error])
+                    && let gst::MessageView::Error(e) = msg.view() {
+                    bail!("screen encoder: {}", e.error());
                 }
-            }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
         bail!("the screen encoder produced no video")

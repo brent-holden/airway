@@ -279,10 +279,9 @@ impl Notifier {
         tokio::spawn(async move {
             use futures_util::StreamExt;
             while let Some(sig) = stream.next().await {
-                if let Ok(a) = sig.args() {
-                    if actions.send((a.id, a.action_key)).is_err() {
-                        return;
-                    }
+                if let Ok(a) = sig.args()
+                    && actions.send((a.id, a.action_key)).is_err() {
+                    return;
                 }
             }
         });

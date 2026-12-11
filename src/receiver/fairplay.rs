@@ -73,6 +73,12 @@ impl FairPlay {
     }
 }
 
+impl Default for FairPlay {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Drop for FairPlay {
     fn drop(&mut self) {
         unsafe { fairplay_destroy(self.raw) };

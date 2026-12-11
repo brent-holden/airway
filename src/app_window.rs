@@ -157,10 +157,9 @@ impl AppWindow {
             self.build_devices(v);
         } else if self.dragged.get().is_none_or(|t| t.elapsed() > Duration::from_millis(1500)) {
             for (k, s) in self.sliders.borrow().iter() {
-                if let Some(vol) = v.volumes.get(k) {
-                    if (s.value() - vol).abs() > 0.009 {
-                        s.set_value(*vol);
-                    }
+                if let Some(vol) = v.volumes.get(k)
+                    && (s.value() - vol).abs() > 0.009 {
+                    s.set_value(*vol);
                 }
             }
         }
@@ -447,11 +446,10 @@ impl AppWindow {
             labels.push(i.describe());
         }
         // A chosen interface that's gone (unplugged) stays listed.
-        if let Some(n) = &v.network {
-            if !names.iter().any(|x| x.as_deref() == Some(n.as_str())) {
-                names.push(Some(n.clone()));
-                labels.push(format!("{n} (not connected)"));
-            }
+        if let Some(n) = &v.network
+            && !names.iter().any(|x| x.as_deref() == Some(n.as_str())) {
+            names.push(Some(n.clone()));
+            labels.push(format!("{n} (not connected)"));
         }
         let list = gtk::StringList::new(&labels.iter().map(String::as_str).collect::<Vec<_>>());
         let row = adw::ComboRow::builder().title("Network").subtitle("Where Airway receives and finds devices").model(&list).build();

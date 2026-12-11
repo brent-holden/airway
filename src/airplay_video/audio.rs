@@ -155,13 +155,11 @@ impl Ap2Sink {
         let (tx, mut rx) = mpsc::channel::<Vec<u8>>(256);
         std::thread::Builder::new().name("ap2-audio".into()).spawn(move || {
             while let Ok(sample) = appsink.pull_sample() {
-                if let Some(b) = sample.buffer() {
-                    if let Ok(m) = b.map_readable() {
-                        if tx.blocking_send(m.to_vec()).is_err() {
-                            return;
-                        }
+                if let Some(b) = sample.buffer()
+                    && let Ok(m) = b.map_readable()
+                        && tx.blocking_send(m.to_vec()).is_err() {
+                        return;
                     }
-                }
             }
         })?;
         pipeline.set_state(gst::State::Playing).context("starting audio capture")?;

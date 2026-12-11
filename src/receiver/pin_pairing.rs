@@ -274,6 +274,12 @@ pub mod client {
             gcm_open(&k, &iv, epk, tag)
         }
     }
+
+    impl Default for Client {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
 }
 
 #[cfg(test)]

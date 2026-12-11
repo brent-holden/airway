@@ -30,8 +30,11 @@ pub struct Published {
     group: OwnedObjectPath,
 }
 
+/// A service to publish: (name, type such as "_airplay._tcp", port, TXT).
+pub type Service<'a> = (&'a str, &'a str, u16, Vec<(String, String)>);
+
 /// Publishes one or more services in a single entry group.
-pub async fn publish(services: &[(&str, &str, u16, Vec<(String, String)>)]) -> Result<Published> {
+pub async fn publish(services: &[Service<'_>]) -> Result<Published> {
     let conn = Connection::system().await.context("connecting to the system bus for Avahi")?;
     let srv = server(&conn).await?;
     let group: OwnedObjectPath = srv.call("EntryGroupNew", &()).await.context("Avahi isn't running (avahi-daemon)")?;

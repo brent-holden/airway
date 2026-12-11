@@ -184,10 +184,9 @@ impl Conn {
         if !extra_headers.contains("User-Agent:") {
             h.push_str(&format!("User-Agent: {UA}\r\n"));
         }
-        if let (Some(ch), Some(pw)) = (&self.challenge, &self.password) {
-            if let Some(a) = crate::raop_probe::authorization(ch, method, uri, pw) {
-                h.push_str(&format!("Authorization: {a}\r\n"));
-            }
+        if let (Some(ch), Some(pw)) = (&self.challenge, &self.password)
+            && let Some(a) = crate::raop_probe::authorization(ch, method, uri, pw) {
+            h.push_str(&format!("Authorization: {a}\r\n"));
         }
         h.push_str(extra_headers);
         if let Some(ct) = content_type {
@@ -351,10 +350,9 @@ fn playback_state(body: &[u8]) -> Option<String> {
 /// Compact text of an event body (nested params.data plist decoded) for logs.
 fn describe_event(body: &[u8]) -> String {
     let Ok(mut v) = Value::from_reader(std::io::Cursor::new(body)) else { return format!("({} bytes)", body.len()) };
-    if let Some(inner) = v.as_dictionary().and_then(|d| d.get("params")).and_then(Value::as_dictionary).and_then(|p| p.get("data")).and_then(Value::as_data) {
-        if let Ok(i) = Value::from_reader(std::io::Cursor::new(inner)) {
-            v = i;
-        }
+    if let Some(inner) = v.as_dictionary().and_then(|d| d.get("params")).and_then(Value::as_dictionary).and_then(|p| p.get("data")).and_then(Value::as_data)
+        && let Ok(i) = Value::from_reader(std::io::Cursor::new(inner)) {
+        v = i;
     }
     let t = format!("{v:?}");
     t.chars().take(600).collect()
@@ -697,7 +695,9 @@ impl UrlSession {
     }
 }
 
-/// A screen-mirroring session, to either kind of receiver.
+/// A screen-mirroring session, to either kind of receiver. (A handful
+/// exist at a time, so the size difference between them doesn't matter.)
+#[allow(clippy::large_enum_variant)]
 pub enum Mirroring {
     /// Modern Apple TV: paired, play-queue flow.
     Tv(PlaySession),

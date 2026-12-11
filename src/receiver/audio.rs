@@ -104,12 +104,11 @@ impl Player {
         buf.get_mut().unwrap().set_pts(pts);
         let _ = self.src.push_buffer(buf);
         self.packets += 1;
-        if self.packets == 1 || self.packets % 500 == 0 {
-            if let Some(bus) = self.pipeline.bus() {
-                while let Some(msg) = bus.pop_filtered(&[gst::MessageType::Error]) {
-                    if let gst::MessageView::Error(e) = msg.view() {
-                        log::warn!("audio pipeline error: {} ({:?})", e.error(), e.debug());
-                    }
+        if (self.packets == 1 || self.packets.is_multiple_of(500))
+            && let Some(bus) = self.pipeline.bus() {
+            while let Some(msg) = bus.pop_filtered(&[gst::MessageType::Error]) {
+                if let gst::MessageView::Error(e) = msg.view() {
+                    log::warn!("audio pipeline error: {} ({:?})", e.error(), e.debug());
                 }
             }
         }
@@ -146,10 +145,9 @@ pub async fn run(shared: Arc<Shared>, key: [u8; 16], iv: [u8; 16], ct: u8, mut v
             }
             r = shared.audio_ctrl.recv_from(&mut ctrl) => {
                 // 0x56 = retransmitted packet, wrapped in a 4-byte header.
-                if let Ok((n, _)) = r {
-                    if n > 16 && ctrl[1] & 0x7f == 0x56 {
-                        player.push(&mut ctrl[4..n], &key, &iv);
-                    }
+                if let Ok((n, _)) = r
+                    && n > 16 && ctrl[1] & 0x7f == 0x56 {
+                    player.push(&mut ctrl[4..n], &key, &iv);
                 }
             }
             r = volume.changed() => {

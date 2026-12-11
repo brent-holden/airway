@@ -181,13 +181,12 @@ impl Controller {
     /// Stops mirroring to one TV; the others keep going.
     pub(super) async fn stop_mirror_to(&mut self, node: &str) {
         self.view.mirroring.retain(|(n, _)| n != node);
-        if let Some(m) = self.mirror.as_mut() {
-            if let Some(i) = m.tvs.iter().position(|t| t.node == node) {
-                let t = m.tvs.remove(i);
-                log::info!("stopping screen mirroring to {}", t.label);
-                m.capture.forget(t.ip);
-                t.session.stop().await;
-            }
+        if let Some(m) = self.mirror.as_mut()
+            && let Some(i) = m.tvs.iter().position(|t| t.node == node) {
+            let t = m.tvs.remove(i);
+            log::info!("stopping screen mirroring to {}", t.label);
+            m.capture.forget(t.ip);
+            t.session.stop().await;
         }
         self.stop_mirror_if_idle().await;
     }

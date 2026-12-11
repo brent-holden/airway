@@ -40,11 +40,10 @@ pub(crate) fn migrate_autostart() {
     }
     // 0.10-0.12 wrote "--background", which would override the "Start in
     // the tray" setting at login; drop it (keeping whatever program it runs).
-    if let Ok(entry) = std::fs::read_to_string(autostart_path()) {
-        if let Some(fixed) = without_background_flag(&entry) {
-            let _ = std::fs::write(autostart_path(), fixed);
-            log::info!("start-at-login now follows the \"Start in the tray\" setting");
-        }
+    if let Ok(entry) = std::fs::read_to_string(autostart_path())
+        && let Some(fixed) = without_background_flag(&entry) {
+        let _ = std::fs::write(autostart_path(), fixed);
+        log::info!("start-at-login now follows the \"Start in the tray\" setting");
     }
 }
 
@@ -88,6 +87,33 @@ pub(crate) fn flatpak_installed(id: &str) -> bool {
     user.exists() || system.exists()
 }
 
+/// Command the start-at-login entry runs.
+pub(crate) fn autostart_exec() -> String {
+    if airway::net::in_flatpak() {
+        format!("flatpak run {APP_ID}")
+    } else {
+        std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "airway".into())
+    }
+}
+
+pub(crate) fn set_autostart(on: bool) -> Result<()> {
+    let p = autostart_path();
+    if on {
+        let exec = autostart_exec();
+        std::fs::create_dir_all(p.parent().unwrap())?;
+        std::fs::write(
+            &p,
+            format!(
+                "[Desktop Entry]\nType=Application\nName=Airway\nComment=AirPlay sender and receiver\n\
+                 Exec={exec}\nIcon={APP_ID}\nX-GNOME-Autostart-enabled=true\n"
+            ),
+        )?;
+    } else if p.exists() {
+        std::fs::remove_file(p)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod autostart_tests {
     use super::entry_launches_missing as missing;
@@ -115,31 +141,4 @@ mod autostart_tests {
         assert!(!missing("[Desktop Entry]\nExec=airway\n", &exists, &installed));
         assert!(!missing("[Desktop Entry]\nName=Airway\n", &exists, &installed));
     }
-}
-
-/// Command the start-at-login entry runs.
-pub(crate) fn autostart_exec() -> String {
-    if airway::net::in_flatpak() {
-        format!("flatpak run {APP_ID}")
-    } else {
-        std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "airway".into())
-    }
-}
-
-pub(crate) fn set_autostart(on: bool) -> Result<()> {
-    let p = autostart_path();
-    if on {
-        let exec = autostart_exec();
-        std::fs::create_dir_all(p.parent().unwrap())?;
-        std::fs::write(
-            &p,
-            format!(
-                "[Desktop Entry]\nType=Application\nName=Airway\nComment=AirPlay sender and receiver\n\
-                 Exec={exec}\nIcon={APP_ID}\nX-GNOME-Autostart-enabled=true\n"
-            ),
-        )?;
-    } else if p.exists() {
-        std::fs::remove_file(p)?;
-    }
-    Ok(())
 }

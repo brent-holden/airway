@@ -7,10 +7,9 @@ impl Controller {
     pub(super) async fn set_targets(&mut self, targets: Vec<String>) {
         if self.view.targets.is_empty() && !targets.is_empty() {
             // Remember where audio was going so we can put it back.
-            if let Some(cur) = audio_out::default_sink().await {
-                if !audio_out::is_airway_sink(&cur) {
-                    self.cfg.local_sink = Some(cur);
-                }
+            if let Some(cur) = audio_out::default_sink().await
+                && !audio_out::is_airway_sink(&cur) {
+                self.cfg.local_sink = Some(cur);
             }
         }
         let mut airplay: Vec<String> = targets.iter().filter(|t| !t.starts_with("cast:")).cloned().collect();
@@ -175,10 +174,9 @@ impl Controller {
                 continue;
             }
             let sink = self.airplay_sink(t);
-            if let Ok(out) = audio_out::pactl(&["get-sink-volume", &sink]).await {
-                if let Some(v) = audio_out::parse_volume(&out) {
-                    self.view.volumes.insert(t.clone(), v);
-                }
+            if let Ok(out) = audio_out::pactl(&["get-sink-volume", &sink]).await
+                && let Some(v) = audio_out::parse_volume(&out) {
+                self.view.volumes.insert(t.clone(), v);
             }
         }
     }
@@ -298,12 +296,11 @@ impl Controller {
         let mut failed: Vec<(String, String)> = vec![];
         for node in nodes {
             if self.is_paired_tv(node) && self.tv_player_audio(node) {
-                if !self.tv_streams.contains_key(node) {
-                    if let Err(e) = self.start_tv_stream(node).await {
-                        let label = self.view.devices.iter().find(|d| &d.node == node).map(|d| d.label.clone()).unwrap_or_default();
-                        failed.push((node.clone(), format!("{label}: {e:#}")));
-                        continue;
-                    }
+                if !self.tv_streams.contains_key(node)
+                    && let Err(e) = self.start_tv_stream(node).await {
+                    let label = self.view.devices.iter().find(|d| &d.node == node).map(|d| d.label.clone()).unwrap_or_default();
+                    failed.push((node.clone(), format!("{label}: {e:#}")));
+                    continue;
                 }
                 if !out.iter().any(|s| s == CAST_SINK) {
                     out.push(CAST_SINK.to_string());

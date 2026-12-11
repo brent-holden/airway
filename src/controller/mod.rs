@@ -201,60 +201,59 @@ impl Controller {
                         }
                         return true;
                     }
-                    if let Some(dev) = dev {
-                        if let Some(ip) = dev.ip {
-                            let saved = self.saved_password(&dev);
-                            let access = raop_probe::probe_with(ip, dev.port, saved.as_deref()).await;
-                            if matches!(access, raop_probe::Access::NeedsPassword | raop_probe::Access::WrongPassword) {
-                                self.needs_password.insert(node.clone());
-                                let wrong = access == raop_probe::Access::WrongPassword;
+                    if let Some(dev) = dev
+                        && let Some(ip) = dev.ip {
+                        let saved = self.saved_password(&dev);
+                        let access = raop_probe::probe_with(ip, dev.port, saved.as_deref()).await;
+                        if matches!(access, raop_probe::Access::NeedsPassword | raop_probe::Access::WrongPassword) {
+                            self.needs_password.insert(node.clone());
+                            let wrong = access == raop_probe::Access::WrongPassword;
+                            let _ = self
+                                .ui
+                                .send(UiRequest::AskPassword { node: node.clone(), label: dev.label.clone(), wrong, pin: false })
+                                .await;
+                            return true;
+                        }
+                        if access == raop_probe::Access::OkWithPassword {
+                            self.needs_password.insert(node.clone());
+                        }
+                        if access == raop_probe::Access::Forbidden && airplay_video::is_video_device(&dev) {
+                            // Apple TVs accept paired senders whatever their
+                            // access setting: pair with the on-screen PIN.
+                            if let Err(e) = self.begin_pairing(node.clone(), AfterPair::Audio).await {
+                                log::warn!("pairing with {}: {e:#}", dev.label);
+                                self.view.audio_error = Some(format!("{}: {e:#}", dev.label));
+                            }
+                            return true;
+                        }
+                        // Version-27 HomePods and Macs refuse the older
+                        // AirPlay but take AirPlay 2: stream that way.
+                        let ap2 = access == raop_probe::Access::Forbidden && !airplay_video::is_url_receiver(&dev);
+                        if ap2 {
+                            self.ap2_speakers.insert(node.clone());
+                        }
+                        match if ap2 { None } else { raop_probe::advice(&dev.label, &dev.model, &access) } {
+                            Some(adv) => {
+                                log::warn!("{}: {access:?}", dev.label);
+                                let why = raop_probe::short_reason(&access).to_string();
+                                self.view.refused.insert(node.clone(), (why, adv.clone()));
+                                self.refresh_issues().await;
+                                // Explain right away, for this speaker.
                                 let _ = self
                                     .ui
-                                    .send(UiRequest::AskPassword { node: node.clone(), label: dev.label.clone(), wrong, pin: false })
+                                    .send(UiRequest::ShowHelp {
+                                        title: format!("Why can't Airway play to {}?", dev.label),
+                                        text: adv,
+                                        can_fix: false,
+                                        copy: None,
+                                        recheck: true,
+                                    })
                                     .await;
                                 return true;
                             }
-                            if access == raop_probe::Access::OkWithPassword {
-                                self.needs_password.insert(node.clone());
-                            }
-                            if access == raop_probe::Access::Forbidden && airplay_video::is_video_device(&dev) {
-                                // Apple TVs accept paired senders whatever their
-                                // access setting: pair with the on-screen PIN.
-                                if let Err(e) = self.begin_pairing(node.clone(), AfterPair::Audio).await {
-                                    log::warn!("pairing with {}: {e:#}", dev.label);
-                                    self.view.audio_error = Some(format!("{}: {e:#}", dev.label));
-                                }
-                                return true;
-                            }
-                            // Version-27 HomePods and Macs refuse the older
-                            // AirPlay but take AirPlay 2: stream that way.
-                            let ap2 = access == raop_probe::Access::Forbidden && !airplay_video::is_url_receiver(&dev);
-                            if ap2 {
-                                self.ap2_speakers.insert(node.clone());
-                            }
-                            match if ap2 { None } else { raop_probe::advice(&dev.label, &dev.model, &access) } {
-                                Some(adv) => {
-                                    log::warn!("{}: {access:?}", dev.label);
-                                    let why = raop_probe::short_reason(&access).to_string();
-                                    self.view.refused.insert(node.clone(), (why, adv.clone()));
+                            None => {
+                                if self.view.refused.remove(&node).is_some() {
                                     self.refresh_issues().await;
-                                    // Explain right away, for this speaker.
-                                    let _ = self
-                                        .ui
-                                        .send(UiRequest::ShowHelp {
-                                            title: format!("Why can't Airway play to {}?", dev.label),
-                                            text: adv,
-                                            can_fix: false,
-                                            copy: None,
-                                            recheck: true,
-                                        })
-                                        .await;
-                                    return true;
-                                }
-                                None => {
-                                    if self.view.refused.remove(&node).is_some() {
-                                        self.refresh_issues().await;
-                                    }
                                 }
                             }
                         }
@@ -428,20 +427,19 @@ impl Controller {
             Command::StopMirror(Some(node)) => self.stop_mirror_to(&node).await,
             Command::StopMirror(None) => self.stop_mirror().await,
             Command::SubmitPin { node, pin } => {
-                if let Some((n, conn, ps, then, by_password)) = self.pending_pair.take() {
-                    if n == node {
-                        match session::pair_finish(conn, ps, &pin).await {
-                            Ok(cred) => return self.paired(node, cred, by_password.then_some(pin), then).await,
-                            Err(e) if by_password => {
-                                log::warn!("pairing with password: {e:#}");
-                                if let Err(e) = self.ask_pairing_code(node, then, true, true).await {
-                                    self.view.audio_error = Some(format!("Pairing failed: {e:#}"));
-                                }
-                            }
-                            Err(e) => {
-                                log::warn!("pairing: {e:#}");
+                if let Some((n, conn, ps, then, by_password)) = self.pending_pair.take()
+                    && n == node {
+                    match session::pair_finish(conn, ps, &pin).await {
+                        Ok(cred) => return self.paired(node, cred, by_password.then_some(pin), then).await,
+                        Err(e) if by_password => {
+                            log::warn!("pairing with password: {e:#}");
+                            if let Err(e) = self.ask_pairing_code(node, then, true, true).await {
                                 self.view.audio_error = Some(format!("Pairing failed: {e:#}"));
                             }
+                        }
+                        Err(e) => {
+                            log::warn!("pairing: {e:#}");
+                            self.view.audio_error = Some(format!("Pairing failed: {e:#}"));
                         }
                     }
                 }
@@ -467,19 +465,18 @@ impl Controller {
                 let _ = self.ui.send(UiRequest::RenameReceiver(self.cfg.receiver_name.clone())).await;
             }
             Command::SetReceiverName(name) => {
-                if let Some(name) = config::clean_receiver_name(&name) {
-                    if name != self.cfg.receiver_name {
-                        log::info!("renaming receiver to \"{name}\"");
-                        self.cfg.receiver_name = name.clone();
-                        self.cfg.save();
-                        self.view.receiver_name = name;
-                        if self.receiver.is_some() {
-                            // Re-advertise under the new name.
-                            self.stop_receiver();
-                            self.start_receiver().await;
-                        }
-                        self.refresh_devices().await; // our own name is filtered from AirPlay speakers
+                if let Some(name) = config::clean_receiver_name(&name)
+                    && name != self.cfg.receiver_name {
+                    log::info!("renaming receiver to \"{name}\"");
+                    self.cfg.receiver_name = name.clone();
+                    self.cfg.save();
+                    self.view.receiver_name = name;
+                    if self.receiver.is_some() {
+                        // Re-advertise under the new name.
+                        self.stop_receiver();
+                        self.start_receiver().await;
                     }
+                    self.refresh_devices().await; // our own name is filtered from AirPlay speakers
                 }
             }
             Command::ToggleAutostart => {
@@ -605,10 +602,9 @@ impl Controller {
                     length_us: None,
                 }))
                 .await;
-                if new_session {
-                    if let Some(n) = &self.notifier {
-                        self.client_note = n.notify(&what, "on this computer", &[("disconnect", "Disconnect")], self.client_note).await;
-                    }
+                if new_session
+                    && let Some(n) = &self.notifier {
+                    self.client_note = n.notify(&what, "on this computer", &[("disconnect", "Disconnect")], self.client_note).await;
                 }
             }
             ReceiverEvent::ClientDisconnected => {
@@ -768,10 +764,9 @@ pub(crate) async fn controller(
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(20)).await;
-            if let Ok(d) = discovery::discover().await {
-                if casts_tx.send(d).is_err() {
-                    return;
-                }
+            if let Ok(d) = discovery::discover().await
+                && casts_tx.send(d).is_err() {
+                return;
             }
         }
     });
@@ -808,10 +803,9 @@ pub(crate) async fn controller(
         Err(e) => {
             log::info!("no tray host ({e}): Airway is reached from the app grid. On GNOME, the \"AppIndicator and KStatusNotifierItem Support\" extension adds the tray icon.");
             // No icon and no window: say Airway is there.
-            if !window_opened {
-                if let Some(n) = &c.notifier {
-                    n.notify("Airway is running in the background", "Open it from the app grid.", &[], 0).await;
-                }
+            if !window_opened
+                && let Some(n) = &c.notifier {
+                n.notify("Airway is running in the background", "Open it from the app grid.", &[], 0).await;
             }
         }
     }
@@ -913,7 +907,7 @@ pub(crate) async fn controller(
                     }
                 }
                 ticks += 1;
-                if ticks % 30 == 0 {
+                if ticks.is_multiple_of(30) {
                     c.probe_airplay().await; // every 5 min (also refreshes issues)
                 }
                 // Look for AirPlay devices again every 30 s (Chromecasts are
@@ -923,16 +917,16 @@ pub(crate) async fn controller(
                 // would otherwise stay missing. Restarting its module is only
                 // done while there are no AirPlay devices at all, and less
                 // often after the first ten minutes.
-                if ticks % 3 == 0 {
+                if ticks.is_multiple_of(3) {
                     let none = c.view.devices.is_empty();
-                    let restart = none && (c.rediscovered < 20 || ticks % 60 == 0);
+                    let restart = none && (c.rediscovered < 20 || ticks.is_multiple_of(60));
                     if restart {
                         c.rediscovered += 1;
                     }
                     audio_out::rediscover(restart).await;
                     c.refresh_devices().await;
                 }
-                if ticks % 30 != 0 && (ticks % 6 == 0 || ticks == 3) {
+                if !ticks.is_multiple_of(30) && (ticks.is_multiple_of(6) || ticks == 3) {
                     c.refresh_issues().await; // every minute
                 }
                 // A receiver we were sending to vanished from the network.

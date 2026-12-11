@@ -345,10 +345,9 @@ impl PairSetup {
     pub fn m5(&self, m4: &[u8], srp: &SrpProof) -> Result<(Vec<u8>, [u8; 32])> {
         let t = tlv_read(m4);
         tlv_error(&t)?;
-        if let Some(m2) = t.get(&tag::PROOF) {
-            if !srp.server_proof_ok(m2) {
-                bail!("the Apple TV's proof didn't match (wrong PIN?)");
-            }
+        if let Some(m2) = t.get(&tag::PROOF)
+            && !srp.server_proof_ok(m2) {
+            bail!("the Apple TV's proof didn't match (wrong PIN?)");
         }
         let x = hkdf("Pair-Setup-Controller-Sign-Salt", "Pair-Setup-Controller-Sign-Info", &srp.key);
         let session = hkdf("Pair-Setup-Encrypt-Salt", "Pair-Setup-Encrypt-Info", &srp.key);

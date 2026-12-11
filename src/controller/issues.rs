@@ -59,10 +59,9 @@ impl Controller {
                 };
                 self.fw_note = n.notify("The firewall blocks Airway", &body, &[("fix-firewall", "Fix firewall…")], 0).await;
             }
-        } else if !hard_blocked && self.fw_note != 0 {
-            if let Some(n) = &self.notifier {
-                n.close(std::mem::take(&mut self.fw_note)).await;
-            }
+        } else if !hard_blocked && self.fw_note != 0
+            && let Some(n) = &self.notifier {
+            n.close(std::mem::take(&mut self.fw_note)).await;
         }
         // Nothing found after giving discovery time: say why it might be
         // (unless the firewall's mDNS block is already reported).

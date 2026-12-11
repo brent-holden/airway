@@ -221,10 +221,9 @@ impl Firewall {
             for (name, z) in active {
                 let ingress = z.get("ingress_zones").cloned().unwrap_or_default();
                 let egress = z.get("egress_zones").cloned().unwrap_or_default();
-                if ingress.iter().any(|i| *i == zone || i == "ANY") && egress.iter().any(|e| e == "HOST") {
-                    if let Ok(p) = policies.call::<_, _, Settings>("getPolicySettings", &(name.as_str(),)).await {
-                        blocks.push(p);
-                    }
+                if ingress.iter().any(|i| *i == zone || i == "ANY") && egress.iter().any(|e| e == "HOST")
+                    && let Ok(p) = policies.call::<_, _, Settings>("getPolicySettings", &(name.as_str(),)).await {
+                    blocks.push(p);
                 }
             }
         }
@@ -549,11 +548,10 @@ fn fix_hint() -> String {
 /// Path of the airway-firewall helper, if installed.
 pub fn firewall_helper() -> Option<std::path::PathBuf> {
     let mut cands = vec![];
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            cands.push(dir.join("airway-firewall"));
-            cands.push(dir.join("../../scripts/airway-firewall")); // cargo run from a checkout
-        }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent() {
+        cands.push(dir.join("airway-firewall"));
+        cands.push(dir.join("../../scripts/airway-firewall")); // cargo run from a checkout
     }
     cands.push("/usr/bin/airway-firewall".into());
     cands.into_iter().find(|p| p.is_file()).and_then(|p| p.canonicalize().ok())

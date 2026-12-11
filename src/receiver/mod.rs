@@ -158,11 +158,10 @@ impl Floor {
     /// Make `id` the holder, kicking any other.
     pub fn claim(&self, id: u64, kill: oneshot::Sender<()>) {
         let mut a = self.0.lock().unwrap();
-        if let Some((old, tx)) = a.take() {
-            if old != id {
-                log::info!("new client connected; dropping previous session");
-                let _ = tx.send(());
-            }
+        if let Some((old, tx)) = a.take()
+            && old != id {
+            log::info!("new client connected; dropping previous session");
+            let _ = tx.send(());
         }
         *a = Some((id, kill));
     }
@@ -215,10 +214,9 @@ pub struct Receiver {
 /// Stable, locally-administered pseudo MAC used as the AirPlay device id.
 fn device_mac() -> [u8; 6] {
     let path = data_dir().join("device-id");
-    if let Ok(s) = std::fs::read(&path) {
-        if s.len() == 6 {
-            return s.try_into().unwrap();
-        }
+    if let Ok(s) = std::fs::read(&path)
+        && s.len() == 6 {
+        return s.try_into().unwrap();
     }
     let mut mac = [0u8; 6];
     openssl::rand::rand_bytes(&mut mac).expect("rand");

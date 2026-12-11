@@ -120,11 +120,10 @@ fn fake_ui(rx: async_channel::Receiver<UiRequest>, log: Arc<Mutex<Vec<String>>>)
                     let _ = reply.send(Some(pb));
                 }
                 UiRequest::CloseVideo { owner } => {
-                    if owner.is_none() || current.as_ref().map(|c| c.0) == owner {
-                        if let Some((_, e)) = current.take() {
-                            let _ = e.set_state(gst::State::Null);
-                            log.lock().unwrap().push("close".into());
-                        }
+                    if (owner.is_none() || current.as_ref().map(|c| c.0) == owner)
+                        && let Some((_, e)) = current.take() {
+                        let _ = e.set_state(gst::State::Null);
+                        log.lock().unwrap().push("close".into());
                     }
                 }
                 _ => {}
@@ -258,8 +257,7 @@ async fn main() -> Result<()> {
             let mut data = vec![0u8; 65536];
             let mut got = 0;
             // Read until the body (Content-Length) is complete.
-            loop {
-                let Ok(n) = s.read(&mut data[got..]).await else { break };
+            while let Ok(n) = s.read(&mut data[got..]).await {
                 if n == 0 {
                     break;
                 }

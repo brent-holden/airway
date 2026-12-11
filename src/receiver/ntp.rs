@@ -34,10 +34,9 @@ pub async fn run(sock: Arc<UdpSocket>, dst: SocketAddr) {
                 }
             }
             r = sock.recv_from(&mut buf) => {
-                if let Ok((n, from)) = r {
-                    if n >= 32 && buf[1] & 0x7f == 0x53 {
-                        log::trace!("timing reply from {from}");
-                    }
+                if let Ok((n, from)) = r
+                    && n >= 32 && buf[1] & 0x7f == 0x53 {
+                    log::trace!("timing reply from {from}");
                 }
             }
         }
