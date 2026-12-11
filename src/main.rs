@@ -411,6 +411,12 @@ impl Controller {
             for c in covered {
                 self.view.volumes.insert(tray::cast_key(&c), level);
             }
+        } else if let Some(s) = self.ap2.get(key) {
+            // Apple TVs (and AirPlay 2 speakers): the device's own volume.
+            if let Err(e) = s.set_volume(level).await {
+                log::warn!("volume of {}: {e:#}", s.label);
+            }
+            self.view.volumes.insert(key.to_string(), level);
         } else {
             let sink = self.airplay_sink(key);
             let pct = format!("{}%", (level * 100.0).round() as u32);
@@ -427,6 +433,10 @@ impl Controller {
         let targets = self.view.targets.clone();
         self.view.volumes.retain(|k, _| targets.contains(k));
         for t in targets.iter().filter(|t| !t.starts_with("cast:")) {
+            if let Some(s) = self.ap2.get(t) {
+                self.view.volumes.insert(t.clone(), s.volume());
+                continue;
+            }
             let sink = self.airplay_sink(t);
             if let Ok(out) = audio_out::pactl(&["get-sink-volume", &sink]).await {
                 if let Some(v) = audio_out::parse_volume(&out) {
