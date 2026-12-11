@@ -540,6 +540,12 @@ impl Controller {
                     }
                 }
             }
+            Command::SetMirrorQuality(q) => {
+                self.cfg.mirror_quality = q;
+                self.view.mirror_quality = q;
+                self.cfg.save();
+                log::info!("mirroring quality: {q:?} (from the next time mirroring starts)");
+            }
             Command::ToggleDetailedLogging => {
                 self.cfg.detailed_logging = !self.cfg.detailed_logging;
                 self.view.detailed_logging = self.cfg.detailed_logging;
@@ -707,6 +713,7 @@ pub(crate) async fn controller(
             keep_running: cfg.keep_running,
             start_in_tray: cfg.start_in_tray,
             detailed_logging: cfg.detailed_logging,
+            mirror_quality: cfg.mirror_quality,
             network: cfg.network.clone(),
             interfaces: airway::net::interfaces(),
             airplay2_speakers: cfg.airplay2_speakers,

@@ -382,6 +382,7 @@ impl AppWindow {
         groups.push(recv);
 
         let play = adw::PreferencesGroup::builder().title("Playback").build();
+        play.add(&self.quality_row(v));
         play.add(&self.switch_row("Open Mirror Window Full Screen", None, v.fullscreen, Command::ToggleFullscreen));
         play.add(&self.switch_row("Remember Audio Destination", Some("Send audio to the same speakers next time"), v.restore_audio, Command::ToggleRestoreAudio));
         play.add(&self.switch_row(
@@ -440,6 +441,25 @@ impl AppWindow {
         groups.push(trouble);
 
         Self::replace_groups(&self.settings, &self.settings_groups, groups);
+    }
+
+    /// Screen-mirroring picture quality (used from the next mirroring).
+    fn quality_row(&self, v: &View) -> adw::ComboRow {
+        use crate::airplay_video::capture::Quality;
+        let labels: Vec<&str> = Quality::ALL.iter().map(|q| q.label()).collect();
+        let row = adw::ComboRow::builder()
+            .title("Mirroring Quality")
+            .subtitle("For mirroring to TVs; takes effect the next time mirroring starts")
+            .model(&gtk::StringList::new(&labels))
+            .build();
+        row.set_selected(Quality::ALL.iter().position(|q| *q == v.mirror_quality).unwrap_or(1) as u32);
+        let tx = self.cmd.clone();
+        row.connect_selected_notify(move |r| {
+            if let Some(q) = Quality::ALL.get(r.selected() as usize) {
+                let _ = tx.send(Command::SetMirrorQuality(*q));
+            }
+        });
+        row
     }
 
     /// Which interface the receiver listens and advertises on and devices

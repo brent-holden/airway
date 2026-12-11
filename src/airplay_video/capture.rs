@@ -161,14 +161,54 @@ fn install_window_crop(pipeline: &gst::Pipeline, scale: f64) {
 }
 
 /// Best available H.264 encoder settings for low-latency streaming.
-fn encoder() -> String {
+/// Screen-mirroring picture quality (Settings → Mirroring Quality).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Quality {
+    /// 720p, 30 fps, 4 Mbit/s: easier on busy Wi-Fi.
+    Lighter,
+    /// 1080p, 30 fps, 8 Mbit/s.
+    #[default]
+    Standard,
+    /// 1080p, 60 fps, 12 Mbit/s: smoother motion.
+    Smoother,
+    /// 4K, 30 fps, 20 Mbit/s: sharpest, needs a fast network.
+    Sharpest,
+}
+
+impl Quality {
+    pub const ALL: [Quality; 4] = [Quality::Lighter, Quality::Standard, Quality::Smoother, Quality::Sharpest];
+
+    /// (width, height, frames per second, kbit/s)
+    pub fn params(self) -> (u32, u32, u32, u32) {
+        match self {
+            Quality::Lighter => (1280, 720, 30, 4000),
+            Quality::Standard => (1920, 1080, 30, 8000),
+            Quality::Smoother => (1920, 1080, 60, 12000),
+            Quality::Sharpest => (3840, 2160, 30, 20000),
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Quality::Lighter => "Lighter (720p): easier on busy Wi-Fi",
+            Quality::Standard => "Standard (1080p)",
+            Quality::Smoother => "Smoother (1080p, 60 fps)",
+            Quality::Sharpest => "Sharpest (4K): needs a fast network",
+        }
+    }
+}
+
+/// The H.264 encoder at `kbps`, with a keyframe every second (`fps`
+/// frames), which the 1-second HLS segments need.
+fn encoder(fps: u32, kbps: u32) -> String {
     let has = |e: &str| gst::ElementFactory::find(e).is_some();
     if has("vah264enc") {
-        "vapostproc ! video/x-raw(memory:VAMemory),format=NV12 ! vah264enc key-int-max=30 b-frames=0 bitrate=8000".into()
+        format!("vapostproc ! video/x-raw(memory:VAMemory),format=NV12 ! vah264enc key-int-max={fps} b-frames=0 bitrate={kbps}")
     } else if has("x264enc") {
-        "videoconvert ! x264enc tune=zerolatency speed-preset=veryfast key-int-max=30 bitrate=8000".into()
+        format!("videoconvert ! x264enc tune=zerolatency speed-preset=veryfast key-int-max={fps} bitrate={kbps}")
     } else {
-        "videoconvert ! openh264enc gop-size=30 bitrate=8000000".into()
+        format!("videoconvert ! openh264enc gop-size={fps} bitrate={}", kbps * 1000)
     }
 }
 
@@ -202,7 +242,21 @@ impl Mirror {
     /// Starts encoding. `video_src` is a GStreamer source description; for
     /// a real screen it's built from the portal stream.
     pub async fn start(cast: Option<ScreenCast>, test_pattern: bool, iface: &str) -> Result<Self> {
+        Self::start_with(cast, test_pattern, iface, Quality::default()).await
+    }
+
+    /// Like `start`, at a chosen picture quality.
+    pub async fn start_with(cast: Option<ScreenCast>, test_pattern: bool, iface: &str, quality: Quality) -> Result<Self> {
         gst::init()?;
+        let gpu = gst::ElementFactory::find("vah264enc").is_some();
+        // 4K needs the GPU: the CPU can't scale that fast enough.
+        let quality = if quality == Quality::Sharpest && !gpu {
+            log::warn!("4K mirroring needs a GPU video encoder (VA-API); using Standard");
+            Quality::Standard
+        } else {
+            quality
+        };
+        let (width, height, fps, kbps) = quality.params();
         let dir = std::env::temp_dir().join(format!("airway-mirror-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir)?;
@@ -215,15 +269,27 @@ impl Mirror {
             (None, true) => "videotestsrc is-live=true pattern=ball ! timeoverlay font-desc=\"Sans 64\"".into(),
             (None, false) => bail!("no video source"),
         };
+        // Scale to the chosen size (letterboxed): on the CPU, as always for
+        // up to 1080p, or on the GPU straight into its encoder for 4K.
+        let scale_encode = if quality == Quality::Sharpest {
+            format!(
+                "videorate ! video/x-raw,framerate={fps}/1 ! vapostproc add-borders=true ! \
+                 video/x-raw(memory:VAMemory),format=NV12,width={width},height={height},pixel-aspect-ratio=1/1 ! \
+                 vah264enc key-int-max={fps} b-frames=0 bitrate={kbps}"
+            )
+        } else {
+            format!(
+                "videoconvert ! videoscale add-borders=true ! video/x-raw,width={width},height={height},pixel-aspect-ratio=1/1 ! \
+                 videorate ! video/x-raw,framerate={fps}/1 ! {}",
+                encoder(fps, kbps)
+            )
+        };
         let desc = format!(
-            "{src} ! queue leaky=downstream max-size-buffers=2 ! videoconvert ! videoscale add-borders=true ! \
-             video/x-raw,width=1920,height=1080,pixel-aspect-ratio=1/1 ! videorate ! video/x-raw,framerate=30/1 ! \
-             {enc} ! h264parse config-interval=-1 ! queue ! hls.video \
+            "{src} ! queue leaky=downstream max-size-buffers=2 ! {scale_encode} ! h264parse config-interval=-1 ! queue ! hls.video \
              pulsesrc device={MIRROR_SINK}.monitor client-name=Airway ! audioconvert ! audioresample ! \
              audio/x-raw,rate=48000,channels=2 ! avenc_aac bitrate=160000 ! aacparse ! queue ! hls.audio \
              hlssink2 name=hls target-duration=1 playlist-length=4 max-files=10 send-keyframe-requests=true \
              location={dir}/seg%05d.ts playlist-location={dir}/live.m3u8",
-            enc = encoder(),
             dir = dir.display()
         );
         log::debug!("mirror pipeline: {desc}");
@@ -436,6 +502,18 @@ mod tests {
         assert_eq!(segments, 1);
         task.abort();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quality_presets() {
+        assert_eq!(Quality::default(), Quality::Standard);
+        assert_eq!(Quality::Standard.params(), (1920, 1080, 30, 8000));
+        assert_eq!(Quality::Sharpest.params().0, 3840);
+        // Saved as words in the config file.
+        assert_eq!(serde_json::to_string(&Quality::Smoother).unwrap(), "\"smoother\"");
+        assert_eq!(serde_json::from_str::<Quality>("\"lighter\"").unwrap(), Quality::Lighter);
+        // A keyframe each second: the GOP is the frame rate.
+        assert!(encoder(60, 12000).contains("60"));
     }
 
     #[test]

@@ -35,6 +35,8 @@ pub enum Command {
     ToggleStartInTray,
     /// Settings → Detailed Logging.
     ToggleDetailedLogging,
+    /// Settings → Mirroring Quality.
+    SetMirrorQuality(crate::airplay_video::capture::Quality),
     /// Open the detailed log file.
     OpenLog,
     /// Play an Apple TV's audio through its video player (node).
@@ -78,6 +80,7 @@ pub struct View {
     pub keep_running: bool,
     pub start_in_tray: bool,
     pub detailed_logging: bool,
+    pub mirror_quality: crate::airplay_video::capture::Quality,
     /// Apple TV nodes whose audio plays through their video player.
     pub tv_player_audio: std::collections::HashSet<String>,
     /// The chosen interface (None = automatic), and the ones to choose from.
@@ -214,6 +217,7 @@ impl View {
             || self.autostart != o.autostart
             || self.start_in_tray != o.start_in_tray
             || self.detailed_logging != o.detailed_logging
+            || self.mirror_quality != o.mirror_quality
             || self.keep_running != o.keep_running
             || self.tv_player_audio != o.tv_player_audio
             || self.paired_tvs() != o.paired_tvs()
