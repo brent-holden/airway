@@ -19,6 +19,7 @@ fn main() {
     let out = std::env::args().nth(1).unwrap_or_else(|| "airway-window.png".into());
     let app = gtk::Application::builder().application_id("io.github.brent_holden.AirwayShot").build();
     app.connect_activate(move |app| {
+        let _ = adw::init();
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let w = AppWindow::new(app, tx);
         let mut v = View {
@@ -61,8 +62,11 @@ fn main() {
         });
         w.update(&v);
         // Tall enough to show every section.
-        w.window().set_default_size(460, 1320);
+        w.window().set_default_size(520, 980);
         w.present();
+        if std::env::var("AIRWAY_SHOT_PAGE").as_deref() == Ok("settings") {
+            w.show_page("settings");
+        }
         let window = w.window().clone();
         let out = out.clone();
         let app = app.clone();

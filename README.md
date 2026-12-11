@@ -50,10 +50,10 @@ Ubuntu's own codecs cover screen mirroring, so there's nothing else to add.
 
 ## Using Airway
 
-Everything is in the Airway window.
+Everything is in the Airway window: the **Devices** page has your speakers, screens to mirror to and the receiver; the **Settings** page has the rest. Problems show in a bar across the top, with the fix.
 
-- **Closing the window** leaves Airway running in the background, still playing and receiving; open it again from the app grid. To quit, use **Quit** in the window's menu (☰). To have closing the window quit Airway instead, turn off **Settings → Keep running in the background when the window is closed**.
-- **Starting.** Airway opens this window when it starts. Turn on **Settings → Start in the tray** to have it start without the window instead, including at login with **Start Airway at login**; click the tray icon or launch Airway again to open the window.
+- **Closing the window** leaves Airway running in the background, still playing and receiving; open it again from the app grid. To quit, use **Quit** in the window's menu (☰). To have closing the window quit Airway instead, turn off **Settings → Keep Running When Closed**.
+- **Starting.** Airway opens this window when it starts. Turn on **Settings → Start in the Tray** to have it start without the window instead, including at login with **Start Airway at Login**; click the tray icon or launch Airway again to open the window.
 - **Tray icon** (optional): on GNOME with the *AppIndicator and KStatusNotifierItem Support* extension (`gnome-shell-extension-appindicator`), Airway also shows an icon in the top bar. It changes while audio or a screen is being sent; click it to open the window. Its menu has **Settings** (the window), **About** and **Quit**.
 
 | icon | meaning |
@@ -66,13 +66,13 @@ Everything is in the Airway window.
 | 🛑 | the firewall blocks something: click **Fix firewall…** |
 | ⚠️ | something else needs attention: see **Show details…** |
 
-**Send audio to.** Tick one or more speakers to play your desktop audio there, and **This computer** to bring it back. In the window, each speaker you're sending to has its own volume slider; your keyboard's volume keys change the volume of everything you're sending to. Chromecasts play in sync with each other; AirPlay and Chromecast together can't be synced. Expect about 2 s of delay to AirPlay and 3–5 s to Chromecast, so it suits music better than video. **Settings → Low-latency AirPlay 2 to speakers** (experimental) streams to AirPlay speakers the way Airway streams to Apple TVs, with much less delay; a speaker that can't do it is sent audio the usual way.
+**Send audio to.** Click one or more speakers to play your desktop audio there, and **This Computer** to bring it back. Each speaker you're sending to has its own volume slider; your keyboard's volume keys change the volume of everything you're sending to. Chromecasts play in sync with each other; AirPlay and Chromecast together can't be synced. Expect about 2 s of delay to AirPlay and 3–5 s to Chromecast, so it suits music better than video. **Settings → Low-Latency AirPlay 2 to Speakers** (experimental) streams to AirPlay speakers the way Airway streams to Apple TVs, with much less delay; a speaker that can't do it is sent audio the usual way.
 
 HomePods and Macs on version 27 refuse the older AirPlay that PipeWire uses, so Airway always streams to them with AirPlay 2. They need their AirPlay access set to *Anyone on the Same Network*: for a HomePod, in the Home app under *Home Settings → Allow Speakers & TV Access*; for a Mac, in *System Settings → General → AirDrop & Handoff → AirPlay Receiver*.
 
 **Mirror screen to.** Pick an Apple TV, or another computer running Airway with its receiver on, then choose your screen or a window in GNOME's sharing dialog. Your desktop sound goes with it. Click it again to stop. If the other computer has a receiver PIN, Airway asks for it once.
 
-**Receiver.** Turn it on, then pick **Airway** under *Screen Mirroring* on your iPad or iPhone. Its screen appears in a window: double-click or press <kbd>F11</kbd> for full screen. The window keeps its size, and full screen opens on the monitor you last used it on. To keep it above other windows, press <kbd>Alt</kbd>+<kbd>Space</kbd> and choose *Always on Top*. The first time a new device tries to play here, Airway asks you in a notification: **Allow** (until Airway quits), **Always allow**, or **Deny**. To require a code on iPads and iPhones instead, set **Settings → Receiver PIN**. **Settings → Ask before new devices play here** turns the question off, and **Forget allowed devices** clears the always-allowed list.
+**Receiver.** Turn on **Receive on This Computer**, then pick **Airway** under *Screen Mirroring* on your iPad or iPhone. Its screen appears in a window: double-click or press <kbd>F11</kbd> for full screen. The window keeps its size, and full screen opens on the monitor you last used it on. To keep it above other windows, press <kbd>Alt</kbd>+<kbd>Space</kbd> and choose *Always on Top*. The first time a new device tries to play here, Airway asks you in a notification: **Allow** (until Airway quits), **Always allow**, or **Deny**. To require a code on iPads and iPhones instead, set **Settings → Receiver PIN**. **Settings → Ask Before New Devices Play Here** turns the question off, and **Allowed Devices → Forget All** clears the always-allowed list.
 
 **Android.** With the receiver on, Airway is also a DLNA media renderer: Android apps that send to DLNA or UPnP devices list it under the receiver's name. Videos open in the same window as mirroring, photos stay on screen until the app moves on (the next one replaces it in the same window), and music plays without a window. The app controls play, pause, seeking and volume; **Disconnect** in the window stops it.
 
@@ -94,11 +94,11 @@ To mirror your phone's screen, use one of these. They record the screen and send
 - Android's own *Cast* button and screen mirroring use Google Cast, which only Google-certified devices can receive, so they won't list Airway. YouTube and Netflix also only cast that way.
 - Android apps can't enter a receiver PIN, so they always get the *Allow* question instead, even when a PIN is set.
 
-**Network.** Airway uses every network the computer is on, and treats the one with the default route as your home network. If that's the wrong one (for example a VPN, or a computer with both Wi-Fi and Ethernet), choose the right one in **Settings → Network for receiving and finding devices**. The receiver then listens and advertises only there, only devices reached through it are listed, and **Fix firewall…** sets up that network.
+**Network.** Airway uses every network the computer is on, and treats the one with the default route as your home network. If that's the wrong one (for example a VPN, or a computer with both Wi-Fi and Ethernet), choose the right one in **Settings → Network**. The receiver then listens and advertises only there, only devices reached through it are listed, and **Fix firewall…** sets up that network.
 
 **Media controls and notifications.** While something plays on the receiver, it shows in GNOME's media controls (the clock menu and the lock screen): pause and play for media from Android apps, stop for everything. A notification says when a device starts playing here, with a **Disconnect** button.
 
-**Settings** also let you rename the receiver, group devices by type, remember where audio was playing, and start Airway at login. The device list refreshes itself every 30 seconds; **Refresh devices** does it straight away.
+**Settings** also let you rename the receiver, remember where audio was playing, and start Airway at login. The device list refreshes itself every 30 seconds; **Refresh Devices** in the window's menu does it straight away.
 
 ### Apple TVs
 

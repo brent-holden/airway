@@ -1,12 +1,12 @@
-//! The Airway window: everything in the tray menu, for desktops without a
-//! tray (stock GNOME without the AppIndicator extension) and as a roomier
-//! place for settings and per-speaker volume. Opened from the app grid, the
-//! tray menu, or by launching Airway again; closing it just hides it.
+//! The Airway window, built from libadwaita (GNOME's own widgets): a
+//! *Devices* page (speakers, mirroring, the receiver) and a *Settings* page,
+//! with problems in a banner across the top. Opened from the app grid, the
+//! tray icon, or by launching Airway again; closing it hides it.
 
 use crate::tray::{Command, Light, View};
+use adw::prelude::*;
 use gtk4 as gtk;
 use gtk4::glib;
-use gtk4::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -14,58 +14,59 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedSender;
 
 pub struct AppWindow {
-    window: gtk::ApplicationWindow,
-    content: gtk::Box,
+    window: adw::ApplicationWindow,
+    stack: adw::ViewStack,
+    banner: adw::Banner,
+    devices: adw::PreferencesPage,
+    settings: adw::PreferencesPage,
     cmd: UnboundedSender<Command>,
-    /// What the window was last built from (minus volumes), so it's only
-    /// rebuilt when something visible changed.
-    shape: RefCell<String>,
-    /// Volume sliders by destination key, updated in place.
+    /// Groups currently on each page (replaced when the page is rebuilt).
+    device_groups: RefCell<Vec<adw::PreferencesGroup>>,
+    settings_groups: RefCell<Vec<adw::PreferencesGroup>>,
+    /// What each page was last built from, so a page is only rebuilt when
+    /// something on it changed (volumes just move the sliders).
+    device_shape: RefCell<String>,
+    settings_shape: RefCell<String>,
+    /// The command the banner's button runs.
+    banner_cmd: Rc<RefCell<Command>>,
     sliders: RefCell<HashMap<String, gtk::Scale>>,
     /// When the user last moved a slider: outside updates wait a moment so
     /// they don't fight the drag.
     dragged: Rc<Cell<Option<Instant>>>,
 }
 
-fn section_title(text: &str) -> gtk::Label {
-    let l = gtk::Label::builder().label(text).xalign(0.0).margin_top(12).build();
-    l.add_css_class("heading");
-    l
-}
-
-fn list() -> gtk::ListBox {
-    let l = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
-    l.add_css_class("boxed-list");
-    l.add_css_class("frame");
-    l
-}
-
-fn dim(text: &str) -> gtk::Label {
-    let l = gtk::Label::builder().label(text).xalign(0.0).wrap(true).build();
-    l.add_css_class("dim-label");
-    l
-}
-
-/// A row with a status light, an icon, a name, and whatever goes on the right.
-fn row(light: Light, icon: &str, name: &str, end: Option<&gtk::Widget>) -> gtk::Box {
-    let b = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).margin_top(8).margin_bottom(8).margin_start(10).margin_end(10).build();
-    b.append(&gtk::Label::new(Some(light.glyph())));
-    let img = gtk::Image::from_icon_name(icon);
-    b.append(&img);
-    b.append(&gtk::Label::builder().label(name).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build());
-    if let Some(e) = end {
-        b.append(e);
+/// What a device row says under its name.
+fn destination_subtitle(v: &View, key: &str, kind: &str) -> String {
+    match v.destination_light(key) {
+        Light::On => "Playing".into(),
+        Light::Connecting => "Connecting…".into(),
+        Light::Pin => "Click to pair: type the code the TV shows".into(),
+        Light::Password => "Click to enter its password".into(),
+        Light::Blocked => v.refused.get(key).map(|r| format!("Refused: {}", r.0)).unwrap_or_else(|| "Refused".into()),
+        Light::Failed => "Didn't work. Click to try again".into(),
+        Light::Off => kind.into(),
     }
-    b
+}
+
+fn tv_subtitle(v: &View, node: &str, model: &str) -> String {
+    match v.tv_light(node) {
+        Light::On => "Mirroring".into(),
+        Light::Connecting => "Starting…".into(),
+        Light::Pin => "Click to pair: type the code the TV shows".into(),
+        Light::Password => "Click to enter its password".into(),
+        Light::Failed => "Didn't work. Click to try again".into(),
+        _ if model.starts_with("AppleTV3") || model.starts_with("AppleTV2") => "Computer running Airway".into(),
+        _ => "Apple TV".into(),
+    }
 }
 
 impl AppWindow {
     pub fn new(app: &gtk::Application, cmd: UnboundedSender<Command>) -> Rc<Self> {
-        let window = gtk::ApplicationWindow::builder()
+        let window = adw::ApplicationWindow::builder()
             .application(app)
             .title("Airway")
-            .default_width(460)
-            .default_height(640)
+            .default_width(520)
+            .default_height(720)
             .hide_on_close(true)
             .build();
         // Closing hides the window; the controller decides whether that
@@ -75,14 +76,21 @@ impl AppWindow {
             let _ = tx.send(Command::WindowClosed);
             glib::Propagation::Proceed
         });
-        let header = gtk::HeaderBar::new();
+
+        let stack = adw::ViewStack::new();
+        let devices = adw::PreferencesPage::new();
+        let settings = adw::PreferencesPage::new();
+        stack.add_titled_with_icon(&devices, Some("devices"), "Devices", "audio-speakers-symbolic");
+        stack.add_titled_with_icon(&settings, Some("settings"), "Settings", "emblem-system-symbolic");
+
+        let header = adw::HeaderBar::new();
+        let switcher = adw::ViewSwitcher::builder().stack(&stack).policy(adw::ViewSwitcherPolicy::Wide).build();
+        header.set_title_widget(Some(&switcher));
         let menu = gtk::gio::Menu::new();
-        menu.append(Some("Refresh devices"), Some("win.refresh"));
+        menu.append(Some("Refresh Devices"), Some("win.refresh"));
         menu.append(Some("About Airway"), Some("win.about"));
         menu.append(Some("Quit"), Some("win.quit"));
-        let menu_button = gtk::MenuButton::builder().icon_name("open-menu-symbolic").menu_model(&menu).build();
-        header.pack_end(&menu_button);
-        window.set_titlebar(Some(&header));
+        header.pack_end(&gtk::MenuButton::builder().icon_name("open-menu-symbolic").menu_model(&menu).tooltip_text("Main Menu").build());
         for (name, c) in [("refresh", Command::Refresh), ("about", Command::About), ("quit", Command::Quit)] {
             let a = gtk::gio::SimpleAction::new(name, None);
             let tx = cmd.clone();
@@ -92,43 +100,62 @@ impl AppWindow {
             window.add_action(&a);
         }
 
-        let content = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(8)
-            .margin_top(12)
-            .margin_bottom(24)
-            .margin_start(18)
-            .margin_end(18)
-            .build();
-        let scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&content).build();
-        window.set_child(Some(&scroll));
+        let banner = adw::Banner::new("");
+        let banner_cmd = Rc::new(RefCell::new(Command::ShowHelp));
+        let (tx, bc) = (cmd.clone(), banner_cmd.clone());
+        banner.connect_button_clicked(move |_| {
+            let _ = tx.send(bc.borrow().clone());
+        });
+
+        let view = adw::ToolbarView::new();
+        view.add_top_bar(&header);
+        view.add_top_bar(&banner);
+        view.set_content(Some(&stack));
+        window.set_content(Some(&view));
+
         Rc::new(Self {
             window,
-            content,
+            stack,
+            banner,
+            devices,
+            settings,
             cmd,
-            shape: RefCell::new(String::new()),
+            device_groups: Default::default(),
+            settings_groups: Default::default(),
+            device_shape: Default::default(),
+            settings_shape: Default::default(),
+            banner_cmd,
             sliders: Default::default(),
             dragged: Rc::new(Cell::new(None)),
         })
     }
 
-    pub fn window(&self) -> &gtk::ApplicationWindow {
+    pub fn window(&self) -> &adw::ApplicationWindow {
         &self.window
+    }
+
+    /// Shows the "devices" or "settings" page.
+    pub fn show_page(&self, name: &str) {
+        self.stack.set_visible_child_name(name);
     }
 
     pub fn present(&self) {
         self.window.present();
     }
 
-    /// Shows `v`: rebuilt if anything but volumes changed, else the sliders
-    /// move.
+    /// Shows `v`, rebuilding only the parts that changed.
     pub fn update(&self, v: &View) {
+        self.update_banner(v);
         let mut no_vol = v.clone();
         no_vol.volumes.clear();
-        let shape = format!("{no_vol:?}");
-        if *self.shape.borrow() != shape {
-            *self.shape.borrow_mut() = shape;
-            self.rebuild(v);
+        let devices = format!(
+            "{:?}{:?}",
+            (&no_vol.devices, &no_vol.casts, &no_vol.targets, &no_vol.refused, &no_vol.failed, &no_vol.needs_pin, &no_vol.needs_password, &no_vol.cast_playing),
+            (&no_vol.mirroring, &no_vol.mirror_failed, &no_vol.unpaired_tvs, &no_vol.receiver_on, &no_vol.receiver_name, &no_vol.receiver_error, &no_vol.client, &no_vol.audio_error, &no_vol.mirror_error)
+        );
+        if *self.device_shape.borrow() != devices {
+            *self.device_shape.borrow_mut() = devices;
+            self.build_devices(v);
         } else if self.dragged.get().is_none_or(|t| t.elapsed() > Duration::from_millis(1500)) {
             for (k, s) in self.sliders.borrow().iter() {
                 if let Some(vol) = v.volumes.get(k) {
@@ -138,10 +165,42 @@ impl AppWindow {
                 }
             }
         }
+        let settings = format!("{:?}", (&v.receiver_name, v.receiver_pin_on, v.receiver_ask, v.fullscreen, v.restore_audio, v.airplay2_speakers, &v.network, &v.interfaces, v.autostart, v.start_in_tray, v.keep_running));
+        if *self.settings_shape.borrow() != settings {
+            *self.settings_shape.borrow_mut() = settings;
+            self.build_settings(v);
+        }
+    }
+
+    fn update_banner(&self, v: &View) {
+        let Some(first) = v.issues.first() else {
+            self.banner.set_revealed(false);
+            return;
+        };
+        let more = v.issues.len() - 1;
+        let title = if more == 0 { first.title.clone() } else { format!("{} (and {more} more)", first.title) };
+        self.banner.set_title(&title);
+        let firewall = v.issues.iter().any(|i| i.fix.is_firewall());
+        let (label, c) = match (firewall, v.fixing_firewall) {
+            (true, true) => ("Updating Firewall…", Command::ShowHelp),
+            (true, false) => ("Fix Firewall…", Command::FixFirewall),
+            (false, _) => ("Details…", Command::ShowHelp),
+        };
+        self.banner.set_button_label(Some(label));
+        *self.banner_cmd.borrow_mut() = c;
+        self.banner.set_revealed(true);
+    }
+
+    fn send_on_activate(&self, row: &adw::ActionRow, c: Command) {
+        row.set_activatable(true);
+        let tx = self.cmd.clone();
+        row.connect_activated(move |_| {
+            let _ = tx.send(c.clone());
+        });
     }
 
     fn button(&self, label: &str, c: Command) -> gtk::Button {
-        let b = gtk::Button::with_label(label);
+        let b = gtk::Button::builder().label(label).valign(gtk::Align::Center).build();
         let tx = self.cmd.clone();
         b.connect_clicked(move |_| {
             let _ = tx.send(c.clone());
@@ -149,125 +208,198 @@ impl AppWindow {
         b
     }
 
-    fn switch_row(&self, list: &gtk::ListBox, label: &str, on: bool, c: Command) {
-        let sw = gtk::Switch::builder().active(on).valign(gtk::Align::Center).build();
+    fn switch_row(&self, title: &str, subtitle: Option<&str>, on: bool, c: Command) -> adw::SwitchRow {
+        let row = adw::SwitchRow::builder().title(glib::markup_escape_text(title).as_str()).active(on).build();
+        if let Some(s) = subtitle {
+            row.set_subtitle(glib::markup_escape_text(s).as_str());
+        }
         let tx = self.cmd.clone();
-        sw.connect_state_set(move |_, _| {
+        row.connect_active_notify(move |_| {
             let _ = tx.send(c.clone());
-            glib::Propagation::Proceed
         });
-        let b = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).margin_top(8).margin_bottom(8).margin_start(10).margin_end(10).build();
-        b.append(&gtk::Label::builder().label(label).xalign(0.0).hexpand(true).wrap(true).build());
-        b.append(&sw);
-        list.append(&b);
+        row
     }
 
-    fn rebuild(&self, v: &View) {
-        while let Some(c) = self.content.first_child() {
-            self.content.remove(&c);
+    fn replace_groups(page: &adw::PreferencesPage, store: &RefCell<Vec<adw::PreferencesGroup>>, groups: Vec<adw::PreferencesGroup>) {
+        for g in store.borrow_mut().drain(..) {
+            page.remove(&g);
         }
-        self.sliders.borrow_mut().clear();
+        for g in &groups {
+            page.add(g);
+        }
+        *store.borrow_mut() = groups;
+    }
 
-        // Problems, with the fix.
-        if !v.issues.is_empty() {
-            let frame = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
-            frame.add_css_class("card");
-            for i in &v.issues {
-                let mark = if i.fix == crate::diagnose::Fix::Firewall { "\u{1f6d1}" } else { "\u{26a0}\u{fe0f}" };
-                frame.append(&gtk::Label::builder().label(format!("{mark} {}", i.title)).xalign(0.0).wrap(true).margin_start(10).margin_end(10).margin_top(6).build());
-            }
-            let buttons = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).margin_start(10).margin_end(10).margin_bottom(8).build();
-            if v.issues.iter().any(|i| i.fix.is_firewall()) {
-                let fix = self.button(if v.fixing_firewall { "Updating firewall…" } else { "Fix firewall…" }, Command::FixFirewall);
-                fix.set_sensitive(!v.fixing_firewall);
-                fix.add_css_class("suggested-action");
-                buttons.append(&fix);
-            }
-            buttons.append(&self.button("Details…", Command::ShowHelp));
-            frame.append(&buttons);
-            self.content.append(&frame);
-        }
+    fn build_devices(&self, v: &View) {
+        self.sliders.borrow_mut().clear();
+        let mut groups = vec![];
 
         // Send audio to.
-        self.content.append(&section_title("Send audio to"));
-        let audio = list();
-        let local = if v.targets.is_empty() { Light::On } else { Light::Off };
-        audio.append(&self.destination_row("This computer", "computer-symbolic", local, Command::StopSharing, None));
+        let audio = adw::PreferencesGroup::builder()
+            .title("Send Audio To")
+            .description("Your desktop's sound, on one or more speakers")
+            .build();
+        let local = adw::ActionRow::builder().title("This Computer").build();
+        local.add_prefix(&gtk::Image::from_icon_name("computer-symbolic"));
+        if v.targets.is_empty() {
+            local.add_suffix(&gtk::Image::from_icon_name("object-select-symbolic"));
+        }
+        self.send_on_activate(&local, Command::StopSharing);
+        audio.add(&local);
         let dests = v.destinations();
         if dests.is_empty() {
-            audio.append(&dim("No AirPlay or Chromecast speakers found yet").tap(|l| {
-                l.set_margin_top(8);
-                l.set_margin_bottom(8);
-                l.set_margin_start(10);
-            }));
+            audio.add(&adw::ActionRow::builder().title("No speakers found yet").subtitle("AirPlay speakers and Chromecasts on your network appear here").build());
         }
         for (name, icon, key) in dests {
-            let light = v.destination_light(&key);
-            let vol = v.targets.contains(&key).then(|| (key.clone(), v.volumes.get(&key).copied().unwrap_or(1.0)));
-            audio.append(&self.destination_row(&name, icon, light, Command::ToggleTarget(key), vol));
+            let kind = if key.starts_with("cast:") { "Chromecast" } else { "AirPlay" };
+            let row = adw::ActionRow::builder().title(glib::markup_escape_text(&name).as_str()).subtitle(glib::markup_escape_text(&destination_subtitle(v, &key, kind)).as_str()).build();
+            row.add_prefix(&gtk::Image::from_icon_name(icon));
+            let selected = v.targets.contains(&key);
+            if selected {
+                row.add_suffix(&self.volume_slider(&key, v.volumes.get(&key).copied().unwrap_or(1.0)));
+            }
+            match v.destination_light(&key) {
+                Light::Connecting => row.add_suffix(&adw::Spinner::new()),
+                Light::On => row.add_suffix(&gtk::Image::from_icon_name("object-select-symbolic")),
+                _ => {}
+            }
+            self.send_on_activate(&row, Command::ToggleTarget(key));
+            audio.add(&row);
         }
-        self.content.append(&audio);
         if let Some(err) = &v.audio_error {
-            self.content.append(&dim(&format!("\u{26a0}\u{fe0f} {err}")));
+            audio.add(&adw::ActionRow::builder().title(glib::markup_escape_text(err).as_str()).css_classes(["error"]).build());
         }
+        groups.push(audio);
 
         // Mirror screen to.
         let tvs = v.tvs();
         if !tvs.is_empty() {
-            self.content.append(&section_title("Mirror screen to"));
-            let mirror = list();
+            let mirror = adw::PreferencesGroup::builder().title("Mirror Screen To").description("Your screen or a window, with sound").build();
             for d in tvs {
-                let light = v.tv_light(&d.node);
-                let r = row(light, "video-display-symbolic", &d.label, None);
-                let click = gtk::GestureClick::new();
-                let tx = self.cmd.clone();
+                let row = adw::ActionRow::builder().title(glib::markup_escape_text(&d.label).as_str()).subtitle(glib::markup_escape_text(&tv_subtitle(v, &d.node, &d.model)).as_str()).build();
+                row.add_prefix(&gtk::Image::from_icon_name("video-display-symbolic"));
                 let c = v.mirror_command(&d.node);
-                click.connect_released(move |_, _, _, _| {
-                    let _ = tx.send(c.clone());
-                });
-                r.add_controller(click);
-                mirror.append(&r);
+                let (label, style) = if matches!(c, Command::StopMirror) { ("Stop", "destructive-action") } else { ("Mirror", "suggested-action") };
+                let b = self.button(label, c.clone());
+                b.add_css_class(style);
+                row.add_suffix(&b);
+                if v.tv_light(&d.node) == Light::Connecting {
+                    row.add_suffix(&adw::Spinner::new());
+                }
+                self.send_on_activate(&row, c);
+                mirror.add(&row);
             }
-            self.content.append(&mirror);
             if let Some(err) = &v.mirror_error {
-                self.content.append(&dim(&format!("\u{26a0}\u{fe0f} {err}")));
+                mirror.add(&adw::ActionRow::builder().title(glib::markup_escape_text(err).as_str()).css_classes(["error"]).build());
             }
+            groups.push(mirror);
         }
 
         // Receiver.
-        self.content.append(&section_title("Receiver"));
-        let recv = list();
-        self.switch_row(&recv, &format!("Receive as \u{201c}{}\u{201d}", v.receiver_name), v.receiver_on, Command::ToggleReceiver);
-        let status = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).margin_top(8).margin_bottom(8).margin_start(10).margin_end(10).build();
-        status.append(&dim(&v.receiver_status()).tap(|l| l.set_hexpand(true)));
+        let recv = adw::PreferencesGroup::builder().title("Receiver").description("iPads, iPhones, Android apps and other computers can play here").build();
+        let status = match (&v.receiver_error, &v.client, v.receiver_on) {
+            (Some(e), _, _) => e.clone(),
+            (None, Some(_), _) => format!("As \u{201c}{}\u{201d}", v.receiver_name),
+            (None, None, true) => format!("Waiting as \u{201c}{}\u{201d}", v.receiver_name),
+            (None, None, false) => "Off".into(),
+        };
+        let row = self.switch_row("Receive on This Computer", Some(&status), v.receiver_on, Command::ToggleReceiver);
+        row.add_prefix(&gtk::Image::from_icon_name("network-receive-symbolic"));
+        recv.add(&row);
         if v.client.is_some() {
-            status.append(&self.button("Disconnect", Command::DisconnectClient));
+            let r = adw::ActionRow::builder().title(glib::markup_escape_text(v.client.as_deref().unwrap_or("")).as_str()).build();
+            let b = self.button("Disconnect", Command::DisconnectClient);
+            b.add_css_class("destructive-action");
+            r.add_suffix(&b);
+            recv.add(&r);
         }
-        recv.append(&status);
-        self.content.append(&recv);
+        groups.push(recv);
 
-        // Settings.
-        self.content.append(&section_title("Settings"));
-        let settings = list();
-        self.switch_row(&settings, "Ask before new devices play here", v.receiver_ask, Command::ToggleAsk);
-        self.switch_row(&settings, "Open mirror window full screen", v.fullscreen, Command::ToggleFullscreen);
-        self.switch_row(&settings, "Remember audio destination", v.restore_audio, Command::ToggleRestoreAudio);
-        self.switch_row(&settings, "Low-latency AirPlay 2 to speakers (experimental)", v.airplay2_speakers, Command::ToggleAirPlay2);
-        self.switch_row(&settings, "Start in the tray (don't open this window)", v.start_in_tray, Command::ToggleStartInTray);
-        self.switch_row(&settings, "Keep running in the background when the window is closed", v.keep_running, Command::ToggleKeepRunning);
-        self.switch_row(&settings, "Start Airway at login", v.autostart, Command::ToggleAutostart);
-        settings.append(&self.network_row(v));
-        self.content.append(&settings);
-        let buttons = gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).column_spacing(8).row_spacing(8).margin_top(4).build();
-        buttons.append(&self.button("Rename receiver…", Command::RenameReceiver));
-        buttons.append(&self.button(if v.receiver_pin_on { "Receiver PIN: on…" } else { "Receiver PIN: off…" }, Command::ReceiverPin));
-        buttons.append(&self.button("Forget allowed devices", Command::ForgetDevices));
-        self.content.append(&buttons);
+        Self::replace_groups(&self.devices, &self.device_groups, groups);
     }
 
-    /// Settings → Network: which interface the receiver listens and
-    /// advertises on and devices are found on.
-    fn network_row(&self, v: &View) -> gtk::Box {
+    fn volume_slider(&self, key: &str, level: f64) -> gtk::Scale {
+        let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 0.01);
+        scale.set_value(level);
+        scale.set_draw_value(false);
+        scale.set_width_request(140);
+        scale.set_valign(gtk::Align::Center);
+        scale.set_tooltip_text(Some("Volume"));
+        // Send at most every 150 ms while dragging, plus the final value.
+        let tx = self.cmd.clone();
+        let dragged = self.dragged.clone();
+        let pending: Rc<Cell<bool>> = Default::default();
+        let k = key.to_string();
+        scale.connect_change_value(move |s, _, value| {
+            dragged.set(Some(Instant::now()));
+            let value = value.clamp(0.0, 1.0);
+            if !pending.replace(true) {
+                let (tx, key, pending, s) = (tx.clone(), k.clone(), pending.clone(), s.downgrade());
+                glib::timeout_add_local_once(Duration::from_millis(150), move || {
+                    pending.set(false);
+                    let v = s.upgrade().map(|s| s.value()).unwrap_or(value);
+                    let _ = tx.send(Command::SetVolume(key, v));
+                });
+            }
+            glib::Propagation::Proceed
+        });
+        self.sliders.borrow_mut().insert(key.to_string(), scale.clone());
+        scale
+    }
+
+    fn build_settings(&self, v: &View) {
+        let mut groups = vec![];
+
+        let recv = adw::PreferencesGroup::builder().title("Receiver").build();
+        let name = adw::ActionRow::builder().title("Name").subtitle(glib::markup_escape_text(&v.receiver_name).as_str()).build();
+        name.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+        self.send_on_activate(&name, Command::RenameReceiver);
+        recv.add(&name);
+        let pin = adw::ActionRow::builder()
+            .title("Receiver PIN")
+            .subtitle(if v.receiver_pin_on { "On: iPads and iPhones enter it once" } else { "Off" })
+            .build();
+        pin.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+        self.send_on_activate(&pin, Command::ReceiverPin);
+        recv.add(&pin);
+        recv.add(&self.switch_row("Ask Before New Devices Play Here", Some("A notification asks you the first time"), v.receiver_ask, Command::ToggleAsk));
+        let forget = adw::ActionRow::builder().title("Allowed Devices").subtitle("Devices you chose Always Allow for").build();
+        forget.add_suffix(&self.button("Forget All", Command::ForgetDevices));
+        recv.add(&forget);
+        groups.push(recv);
+
+        let play = adw::PreferencesGroup::builder().title("Playback").build();
+        play.add(&self.switch_row("Open Mirror Window Full Screen", None, v.fullscreen, Command::ToggleFullscreen));
+        play.add(&self.switch_row("Remember Audio Destination", Some("Send audio to the same speakers next time"), v.restore_audio, Command::ToggleRestoreAudio));
+        play.add(&self.switch_row(
+            "Low-Latency AirPlay 2 to Speakers",
+            Some("Experimental: much less delay; speakers that can't do it play the usual way"),
+            v.airplay2_speakers,
+            Command::ToggleAirPlay2,
+        ));
+        groups.push(play);
+
+        let net = adw::PreferencesGroup::builder().title("Network").build();
+        net.add(&self.network_row(v));
+        groups.push(net);
+
+        let start = adw::PreferencesGroup::builder().title("Startup").build();
+        start.add(&self.switch_row("Start Airway at Login", None, v.autostart, Command::ToggleAutostart));
+        start.add(&self.switch_row("Start in the Tray", Some("Don't open this window when Airway starts"), v.start_in_tray, Command::ToggleStartInTray));
+        start.add(&self.switch_row(
+            "Keep Running When Closed",
+            Some("Closing this window leaves Airway playing and receiving"),
+            v.keep_running,
+            Command::ToggleKeepRunning,
+        ));
+        groups.push(start);
+
+        Self::replace_groups(&self.settings, &self.settings_groups, groups);
+    }
+
+    /// Which interface the receiver listens and advertises on and devices
+    /// are found on.
+    fn network_row(&self, v: &View) -> adw::ComboRow {
         let mut names: Vec<Option<String>> = vec![None];
         let mut labels = vec!["Automatic (all networks)".to_string()];
         for i in &v.interfaces {
@@ -282,71 +414,14 @@ impl AppWindow {
             }
         }
         let list = gtk::StringList::new(&labels.iter().map(String::as_str).collect::<Vec<_>>());
-        let dd = gtk::DropDown::builder().model(&list).valign(gtk::Align::Center).build();
-        let sel = names.iter().position(|n| *n == v.network).unwrap_or(0);
-        dd.set_selected(sel as u32);
+        let row = adw::ComboRow::builder().title("Network").subtitle("Where Airway receives and finds devices").model(&list).build();
+        row.set_selected(names.iter().position(|n| *n == v.network).unwrap_or(0) as u32);
         let tx = self.cmd.clone();
-        dd.connect_selected_notify(move |d| {
-            if let Some(n) = names.get(d.selected() as usize) {
+        row.connect_selected_notify(move |r| {
+            if let Some(n) = names.get(r.selected() as usize) {
                 let _ = tx.send(Command::SetNetwork(n.clone()));
             }
         });
-        let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_top(8).margin_bottom(8).margin_start(10).margin_end(10).build();
-        b.append(&gtk::Label::builder().label("Network for receiving and finding devices").xalign(0.0).build());
-        b.append(&dd);
-        b
-    }
-
-    /// An audio destination: click to toggle; a volume slider under it
-    /// while audio goes there.
-    fn destination_row(&self, name: &str, icon: &str, light: Light, c: Command, vol: Option<(String, f64)>) -> gtk::Box {
-        let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
-        let r = row(light, icon, name, None);
-        let click = gtk::GestureClick::new();
-        let tx = self.cmd.clone();
-        click.connect_released(move |_, _, _, _| {
-            let _ = tx.send(c.clone());
-        });
-        r.add_controller(click);
-        col.append(&r);
-        if let Some((key, level)) = vol {
-            let slider_key = key.clone();
-            let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 0.01);
-            scale.set_value(level);
-            scale.set_draw_value(false);
-            scale.set_margin_start(44);
-            scale.set_margin_end(10);
-            scale.set_margin_bottom(6);
-            scale.set_tooltip_text(Some("Volume"));
-            // Send at most every 150 ms while dragging, plus the final value.
-            let tx = self.cmd.clone();
-            let dragged = self.dragged.clone();
-            let pending: Rc<Cell<bool>> = Default::default();
-            scale.connect_change_value(move |s, _, value| {
-                dragged.set(Some(Instant::now()));
-                let value = value.clamp(0.0, 1.0);
-                if !pending.replace(true) {
-                    let (tx, key, pending, s) = (tx.clone(), key.clone(), pending.clone(), s.downgrade());
-                    glib::timeout_add_local_once(Duration::from_millis(150), move || {
-                        pending.set(false);
-                        let v = s.upgrade().map(|s| s.value()).unwrap_or(value);
-                        let _ = tx.send(Command::SetVolume(key, v));
-                    });
-                }
-                glib::Propagation::Proceed
-            });
-            self.sliders.borrow_mut().insert(slider_key, scale.clone());
-            col.append(&scale);
-        }
-        col
+        row
     }
 }
-
-/// `let x = make().tap(|x| tweak(x));`
-trait Tap: Sized {
-    fn tap(self, f: impl FnOnce(&Self)) -> Self {
-        f(&self);
-        self
-    }
-}
-impl<T> Tap for T {}
