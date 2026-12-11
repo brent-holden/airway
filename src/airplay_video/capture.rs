@@ -178,18 +178,25 @@ pub struct Mirror {
     pub dir: PathBuf,
     http: JoinHandle<()>,
     pub token: String,
-    allowed: Arc<Mutex<Option<IpAddr>>>,
+    allowed: Arc<Mutex<std::collections::HashSet<IpAddr>>>,
     stats: Arc<Stats>,
     _cast: Option<ScreenCast>,
 }
 
-/// What the TV has fetched, to tell "playing" from "can't reach us".
+/// What each TV has fetched, to tell "playing" from "can't reach us":
+/// device -> (opened a connection, video segments served).
 #[derive(Default)]
 pub struct Stats {
-    /// The TV opened a connection to the stream server.
-    pub connected: std::sync::atomic::AtomicBool,
-    /// Video segments served to it.
-    pub segments: std::sync::atomic::AtomicU64,
+    per: Mutex<std::collections::HashMap<IpAddr, (bool, u64)>>,
+}
+
+impl Stats {
+    fn connected(&self, ip: IpAddr) {
+        self.per.lock().unwrap().entry(ip).or_default().0 = true;
+    }
+    fn segment(&self, ip: IpAddr) {
+        self.per.lock().unwrap().entry(ip).or_default().1 += 1;
+    }
 }
 
 impl Mirror {
@@ -231,7 +238,7 @@ impl Mirror {
         let mut t = [0u8; 12];
         openssl::rand::rand_bytes(&mut t)?;
         let token: String = t.iter().map(|b| format!("{b:02x}")).collect();
-        let allowed: Arc<Mutex<Option<IpAddr>>> = Default::default();
+        let allowed: Arc<Mutex<std::collections::HashSet<IpAddr>>> = Default::default();
         let sock = tokio::net::TcpSocket::new_v6()?;
         sock.set_reuseaddr(true)?;
         if !iface.is_empty() {
@@ -245,15 +252,15 @@ impl Mirror {
         Ok(Self { pipeline, dir, http, token, allowed, stats, _cast: cast })
     }
 
-    /// Whether the TV has connected, and how many video segments it fetched.
-    pub fn fetched(&self) -> (bool, u64) {
-        use std::sync::atomic::Ordering::Relaxed;
-        (self.stats.connected.load(Relaxed), self.stats.segments.load(Relaxed))
+    /// Whether `device` has connected, and how many video segments it fetched.
+    pub fn fetched(&self, device: IpAddr) -> (bool, u64) {
+        self.stats.per.lock().unwrap().get(&device.to_canonical()).copied().unwrap_or_default()
     }
 
-    /// Lets `device` fetch the stream and returns the playlist URL.
+    /// Lets `device` fetch the stream (alongside any others) and returns
+    /// the playlist URL.
     pub fn url_for(&self, device: IpAddr, local: IpAddr) -> String {
-        *self.allowed.lock().unwrap() = Some(device);
+        self.allowed.lock().unwrap().insert(device.to_canonical());
         let host = match local {
             IpAddr::V4(a) => a.to_string(),
             IpAddr::V6(a) => format!("[{a}]"),
@@ -281,6 +288,12 @@ impl Mirror {
         bail!("the screen encoder produced no video")
     }
 
+    /// Stops letting `device` fetch the stream.
+    pub fn forget(&self, device: IpAddr) {
+        self.allowed.lock().unwrap().remove(&device.to_canonical());
+        self.stats.per.lock().unwrap().remove(&device.to_canonical());
+    }
+
     pub fn stop(self) {
         drop(self);
     }
@@ -294,7 +307,7 @@ impl Drop for Mirror {
     }
 }
 
-async fn serve(listener: TcpListener, dir: PathBuf, token: String, allowed: Arc<Mutex<Option<IpAddr>>>, stats: Arc<Stats>) {
+async fn serve(listener: TcpListener, dir: PathBuf, token: String, allowed: Arc<Mutex<std::collections::HashSet<IpAddr>>>, stats: Arc<Stats>) {
     // Connections live in this set so that stopping the server (aborting this
     // task) also closes them. The Apple TV keeps its HTTP connection alive
     // across sessions; a stale handler would answer the next session's
@@ -306,10 +319,10 @@ async fn serve(listener: TcpListener, dir: PathBuf, token: String, allowed: Arc<
             Some(_) = conns.join_next(), if !conns.is_empty() => continue,
         };
         let ip = peer.ip().to_canonical();
-        let ok = *allowed.lock().unwrap() == Some(ip) || ip.is_loopback();
+        let ok = allowed.lock().unwrap().contains(&ip) || ip.is_loopback();
         log::info!("mirror stream: connection from {ip}{}", if ok { "" } else { " (not allowed)" });
         if ok {
-            stats.connected.store(true, std::sync::atomic::Ordering::Relaxed);
+            stats.connected(ip);
         }
         let (dir, token, stats) = (dir.clone(), token.clone(), stats.clone());
         conns.spawn(async move {
@@ -351,7 +364,7 @@ async fn handle(mut sock: TcpStream, allowed: bool, dir: &std::path::Path, token
                         "video/mp2t"
                     };
                     if f.ends_with(".ts") {
-                        stats.segments.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        stats.segment(ip);
                     }
                     ("200 OK", ct, b)
                 }

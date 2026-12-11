@@ -40,7 +40,8 @@ pub enum Command {
     SetReceiverPin(Option<String>),
     SetAirPlayPassword { node: String, password: String },
     MirrorTo(String),
-    StopMirror,
+    /// Stop mirroring to one TV (None: to all).
+    StopMirror(Option<String>),
     SubmitPin { node: String, pin: String },
     SetReceiverName(String),
     FixFirewall,
@@ -85,8 +86,8 @@ pub struct View {
     pub fixing_firewall: bool,
     /// Chromecast target keys whose device has confirmed playback.
     pub cast_playing: std::collections::HashSet<String>,
-    /// Apple TV node being mirrored to, and whether it's playing yet.
-    pub mirroring: Option<(String, bool)>,
+    /// TVs being mirrored to, and whether each is playing yet.
+    pub mirroring: Vec<(String, bool)>,
     /// Apple TV whose last mirroring attempt failed (🔴 until retried).
     pub mirror_failed: Option<String>,
     /// Destinations whose last attempt failed (🔴 until retried).
@@ -138,9 +139,9 @@ impl View {
 
     /// The status light of a mirroring target.
     pub fn tv_light(&self, node: &str) -> Light {
-        match &self.mirroring {
-            Some((n, true)) if n == node => Light::On,
-            Some((n, false)) if n == node => Light::Connecting,
+        match self.mirroring.iter().find(|(n, _)| n == node) {
+            Some((_, true)) => Light::On,
+            Some((_, false)) => Light::Connecting,
             _ if self.mirror_failed.as_deref() == Some(node) => Light::Failed,
             // (Audio "refused" doesn't apply: video uses pairing.)
             _ if self.unpaired_tvs.contains(node) && self.needs_password.contains(node) => Light::Password,
@@ -152,7 +153,7 @@ impl View {
     /// What clicking a mirroring target does: stop, or start mirroring.
     pub fn mirror_command(&self, node: &str) -> Command {
         if matches!(self.tv_light(node), Light::On | Light::Connecting) {
-            Command::StopMirror
+            Command::StopMirror(Some(node.to_string()))
         } else {
             Command::MirrorTo(node.to_string())
         }
@@ -239,7 +240,7 @@ impl ksni::Tray for Tray {
     }
 
     fn icon_name(&self) -> String {
-        if self.view.client.is_some() || self.view.mirroring.is_some() {
+        if self.view.client.is_some() || !self.view.mirroring.is_empty() {
             crate::icons::MIRRORING
         } else if !self.view.targets.is_empty() {
             crate::icons::AUDIO

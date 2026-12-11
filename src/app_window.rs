@@ -302,7 +302,7 @@ impl AppWindow {
                 let row = adw::ActionRow::builder().title(glib::markup_escape_text(&d.label).as_str()).subtitle(glib::markup_escape_text(&tv_subtitle(v, &d.node, &d.model)).as_str()).build();
                 row.add_prefix(&gtk::Image::from_icon_name("video-display-symbolic"));
                 let c = v.mirror_command(&d.node);
-                let (label, style) = if matches!(c, Command::StopMirror) { ("Stop", "destructive-action") } else { ("Mirror", "suggested-action") };
+                let (label, style) = if matches!(c, Command::StopMirror(_)) { ("Stop", "destructive-action") } else { ("Mirror", "suggested-action") };
                 let b = self.button(label, c.clone());
                 b.add_css_class(style);
                 row.add_suffix(&b);
