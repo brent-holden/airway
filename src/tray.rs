@@ -1,8 +1,10 @@
-//! StatusNotifierItem tray icon (shown on GNOME by the AppIndicator extension).
+//! StatusNotifierItem tray icon (shown on GNOME by the AppIndicator extension):
+//! a status light that opens the Airway window, which holds everything.
+//! Also the `View` and `Command` types the window and controller share.
 
 use crate::audio_out::AirPlaySink;
 use crate::cast::discovery::CastDevice;
-use ksni::menu::{CheckmarkItem, StandardItem, SubMenu};
+use ksni::menu::StandardItem;
 use ksni::{MenuItem, ToolTip};
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -24,7 +26,10 @@ pub enum Command {
     SetVolume(String, f64),
     /// Open the Airway window.
     ShowWindow,
-    ToggleGrouping,
+    /// The window was closed.
+    WindowClosed,
+    /// "Keep running in the background when the window is closed".
+    ToggleKeepRunning,
     RenameReceiver,
     ReceiverPin,
     SetReceiverPin(Option<String>),
@@ -58,13 +63,13 @@ pub struct View {
     pub autostart: bool,
     pub restore_audio: bool,
     pub receiver_ask: bool,
+    pub keep_running: bool,
     pub airplay2_speakers: bool,
     /// Destination key -> volume (0.0-1.0), for destinations being sent to.
     pub volumes: std::collections::HashMap<String, f64>,
-    pub group_destinations: bool,
     /// Problems found by self-diagnosis.
     pub issues: Vec<crate::diagnose::Issue>,
-    /// AirPlay sink node -> (short reason for the menu, full advice).
+    /// AirPlay sink node -> (short reason shown with it, full advice).
     pub refused: std::collections::HashMap<String, (String, String)>,
     pub fixing_firewall: bool,
     /// Chromecast target keys whose device has confirmed playback.
@@ -167,10 +172,6 @@ impl View {
     }
 }
 
-fn label(text: impl Into<String>) -> MenuItem<Tray> {
-    StandardItem { label: text.into(), enabled: false, ..Default::default() }.into()
-}
-
 fn action(text: impl Into<String>, icon: &str, c: Command) -> MenuItem<Tray> {
     StandardItem {
         label: text.into(),
@@ -193,7 +194,7 @@ pub enum Light {
     Password,
     /// Something else is wrong (see the details at the top).
     Blocked,
-    /// Tried and failed (the reason is shown at the top of the menu).
+    /// Tried and failed (the reason is shown in the window).
     Failed,
 }
 
@@ -210,40 +211,6 @@ impl Light {
             Light::Off => "\u{2003}\u{2009}",
         }
     }
-}
-
-/// A destination row: coloured status light on the left, the AirPlay or
-/// Chromecast glyph on the right (in colour while active).
-fn destination(name: String, icon: &str, light: Light, c: Command) -> MenuItem<Tray> {
-    let active = matches!(light, Light::On | Light::Connecting);
-    let (icon_name, icon_data) = match (active, icon) {
-        (true, i) if i == crate::icons::AIRPLAY => (String::new(), crate::icons::AIRPLAY_ACTIVE_PNG.to_vec()),
-        (true, i) if i == crate::icons::CHROMECAST => (String::new(), crate::icons::CHROMECAST_ACTIVE_PNG.to_vec()),
-        _ => (icon.to_string(), vec![]),
-    };
-    StandardItem {
-        label: format!("{}  {name}", light.glyph()),
-        icon_name,
-        icon_data,
-        activate: Box::new(move |t: &mut Tray| t.send(c.clone())),
-        ..Default::default()
-    }
-    .into()
-}
-
-fn check(text: impl Into<String>, checked: bool, c: Command) -> MenuItem<Tray> {
-    check_icon(text, "", checked, c)
-}
-
-fn check_icon(text: impl Into<String>, icon: &str, checked: bool, c: Command) -> MenuItem<Tray> {
-    CheckmarkItem {
-        label: text.into(),
-        icon_name: icon.into(),
-        checked,
-        activate: Box::new(move |t: &mut Tray| t.send(c.clone())),
-        ..Default::default()
-    }
-    .into()
 }
 
 impl ksni::Tray for Tray {
@@ -291,126 +258,11 @@ impl ksni::Tray for Tray {
         ToolTip { title: "Airway".into(), description: lines.join("\n"), ..Default::default() }
     }
 
+    /// Everything is in the window; the menu just opens it.
     fn menu(&self) -> Vec<MenuItem<Self>> {
-        let v = &self.view;
-        let mut m = vec![action("Open Airway", "window-new-symbolic", Command::ShowWindow), MenuItem::Separator];
-        if !v.issues.is_empty() {
-            // 🛑 for firewall blocks (things can't work until fixed, and
-            // "Fix firewall…" below fixes them); ⚠️ for everything else.
-            for i in &v.issues {
-                let mark = if i.fix == crate::diagnose::Fix::Firewall { "\u{1f6d1}" } else { "\u{26a0}\u{fe0f}" };
-                // (FirewallMaybe: ufw *may* block it, so ⚠️ rather than 🛑.)
-                m.push(label(format!("{mark} {}", i.title)));
-            }
-            if v.issues.iter().any(|i| i.fix.is_firewall()) {
-                if v.fixing_firewall {
-                    m.push(label("    Updating firewall…"));
-                } else {
-                    m.push(action("    \u{2757} Fix firewall…", "security-high-symbolic", Command::FixFirewall));
-                }
-            }
-            m.push(action("    Show details…", "dialog-information-symbolic", Command::ShowHelp));
-            m.push(MenuItem::Separator);
-        }
-        m.push(label("Send audio to"));
-        let local = if v.targets.is_empty() { Light::On } else { Light::Off };
-        m.push(destination("This computer".into(), "computer-symbolic", local, Command::StopSharing));
-        let dests = v.destinations();
-        let item = |(name, icon, key): (String, &'static str, String)| {
-            let light = v.destination_light(&key);
-            destination(name, icon, light, Command::ToggleTarget(key))
-        };
-        if v.group_destinations {
-            for (title, icon) in [("AirPlay", crate::icons::AIRPLAY), ("Chromecast", crate::icons::CHROMECAST)] {
-                let group: Vec<_> = dests.iter().filter(|d| d.1 == icon).cloned().collect();
-                m.push(MenuItem::Separator);
-                m.push(StandardItem { label: title.into(), icon_name: icon.into(), enabled: false, ..Default::default() }.into());
-                if group.is_empty() {
-                    m.push(label(format!("    No {title} devices found")));
-                }
-                m.extend(group.into_iter().map(item));
-            }
-        } else {
-            if dests.is_empty() {
-                m.push(label("    No AirPlay or Chromecast speakers found"));
-            }
-            m.extend(dests.into_iter().map(item));
-        }
-        if let Some(err) = &v.audio_error {
-            m.push(label(format!("    \u{26a0}\u{fe0f} {err}")));
-        }
-        // Screen mirroring to Apple TVs.
-        let tvs = v.tvs();
-        if !tvs.is_empty() {
-            m.push(MenuItem::Separator);
-            m.push(StandardItem { label: "Mirror screen to".into(), icon_name: "video-display-symbolic".into(), enabled: false, ..Default::default() }.into());
-            for d in tvs {
-                let light = v.tv_light(&d.node);
-                let cmd = v.mirror_command(&d.node);
-                m.push(
-                    StandardItem {
-                        label: format!("{}  {}", light.glyph(), d.label),
-                        activate: Box::new(move |t: &mut Tray| t.send(cmd.clone())),
-                        ..Default::default()
-                    }
-                    .into(),
-                );
-            }
-            if let Some(err) = &v.mirror_error {
-                m.push(label(format!("    \u{26a0}\u{fe0f} {err}")));
-            }
-        }
-        m.push(MenuItem::Separator);
-
-        m.push(
-            StandardItem {
-                label: format!(
-                    "{}  Receiver: \"{}\"",
-                    if v.receiver_on { "🟢" } else { "\u{2003}\u{2009}" },
-                    v.receiver_name
-                ),
-                activate: Box::new(|t: &mut Tray| t.send(Command::ToggleReceiver)),
-                ..Default::default()
-            }
-            .into(),
-        );
-        if let Some(err) = &v.receiver_error {
-            m.push(label(format!("    \u{26a0}\u{fe0f} {err}")));
-        } else if let Some(c) = &v.client {
-            m.push(label(format!("    {c}")));
-            m.push(action("    Disconnect", "media-playback-stop-symbolic", Command::DisconnectClient));
-        } else if v.receiver_on {
-            m.push(label("    Waiting for an iPad, iPhone or Android app…"));
-        } else {
-            m.push(label("    Off. Click to let iPads, iPhones and Android apps play here"));
-        }
-        m.push(MenuItem::Separator);
-
-        m.push(
-            SubMenu {
-                label: "Settings".into(),
-                submenu: vec![
-                    check("Open mirror window fullscreen", v.fullscreen, Command::ToggleFullscreen),
-                    action("Rename receiver…", "document-edit-symbolic", Command::RenameReceiver),
-                    action(
-                        if v.receiver_pin_on { "Receiver PIN: on (change…)" } else { "Receiver PIN: off (set…)" },
-                        "dialog-password-symbolic",
-                        Command::ReceiverPin,
-                    ),
-                    check("Ask before new devices play here", v.receiver_ask, Command::ToggleAsk),
-                    action("Forget allowed devices", "edit-clear-symbolic", Command::ForgetDevices),
-                    check("Low-latency AirPlay 2 to speakers (experimental)", v.airplay2_speakers, Command::ToggleAirPlay2),
-                    check("Group devices by type", v.group_destinations, Command::ToggleGrouping),
-                    check("Remember audio destination", v.restore_audio, Command::ToggleRestoreAudio),
-                    check("Start Airway at login", v.autostart, Command::ToggleAutostart),
-                    action("Refresh devices", "view-refresh-symbolic", Command::Refresh),
-                ],
-                ..Default::default()
-            }
-            .into(),
-        );
-        m.push(action("About Airway", "help-about-symbolic", Command::About));
-        m.push(action("Quit", "application-exit-symbolic", Command::Quit));
-        m
+        vec![
+            action("Open Airway", "window-new-symbolic", Command::ShowWindow),
+            action("Quit", "application-exit-symbolic", Command::Quit),
+        ]
     }
 }

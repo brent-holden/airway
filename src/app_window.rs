@@ -68,6 +68,13 @@ impl AppWindow {
             .default_height(640)
             .hide_on_close(true)
             .build();
+        // Closing hides the window; the controller decides whether that
+        // also quits ("Keep running in the background" off).
+        let tx = cmd.clone();
+        window.connect_close_request(move |_| {
+            let _ = tx.send(Command::WindowClosed);
+            glib::Propagation::Proceed
+        });
         let header = gtk::HeaderBar::new();
         let menu = gtk::gio::Menu::new();
         menu.append(Some("Refresh devices"), Some("win.refresh"));
@@ -246,7 +253,7 @@ impl AppWindow {
         self.switch_row(&settings, "Open mirror window full screen", v.fullscreen, Command::ToggleFullscreen);
         self.switch_row(&settings, "Remember audio destination", v.restore_audio, Command::ToggleRestoreAudio);
         self.switch_row(&settings, "Low-latency AirPlay 2 to speakers (experimental)", v.airplay2_speakers, Command::ToggleAirPlay2);
-        self.switch_row(&settings, "Group devices by type in the tray menu", v.group_destinations, Command::ToggleGrouping);
+        self.switch_row(&settings, "Keep running in the background when the window is closed", v.keep_running, Command::ToggleKeepRunning);
         self.switch_row(&settings, "Start Airway at login", v.autostart, Command::ToggleAutostart);
         self.content.append(&settings);
         let buttons = gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).column_spacing(8).row_spacing(8).margin_top(4).build();

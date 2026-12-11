@@ -231,7 +231,7 @@ pub fn media_kind(didl: &Didl, url: &str) -> MediaKind {
     }
 }
 
-/// A name for the menu and window: the DIDL title, else the URL's file name.
+/// A name for the window and status line: the DIDL title, else the URL's file name.
 pub fn media_title(didl: &Didl, url: &str) -> String {
     if let Some(t) = &didl.title {
         return match &didl.artist {

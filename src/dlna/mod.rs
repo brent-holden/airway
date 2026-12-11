@@ -120,7 +120,7 @@ struct Player {
     /// 0-100.
     volume: u32,
     mute: bool,
-    /// Who sent the media, for the menu.
+    /// Who sent the media, for the window.
     controller: String,
 }
 
