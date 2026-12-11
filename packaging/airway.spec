@@ -1,7 +1,7 @@
 %global app_id io.github.brent_holden.Airway
 
 Name:           airway
-Version:        0.9.0
+Version:        0.10.0
 Release:        1%{?dist}
 # GitHub releases group each major.minor: 0.7.0, 0.7.1… are all in "v0.7".
 %global minor_ver %(echo %{version} | cut -d. -f1,2)
@@ -142,6 +142,15 @@ fi
 %{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %changelog
+* Thu Dec 10 2026 Brent Holden - 0.10.0-1
+- Airway window (app grid, tray left-click, launching again): everything
+  in the tray menu, for desktops without a tray; single instance;
+  --background for start at login
+- Volume slider per speaker being sent to (PipeWire sink volume for
+  AirPlay, Cast SET_VOLUME for Chromecasts)
+- AirPlay 2 with transient pairing to HomePods and Macs on version 27,
+  and optionally to every AirPlay speaker for lower delay
+
 * Thu Dec 10 2026 Brent Holden - 0.9.0-1
 - Ask on this computer before a new device plays on the receiver
   (Allow / Always allow / Deny); Android apps work with a receiver PIN
