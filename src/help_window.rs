@@ -1,7 +1,7 @@
 //! "Setup needed" window: explains what's blocking a feature and how to fix it.
 
 use gtk4 as gtk;
-use gtk4::prelude::*;
+use adw::prelude::*;
 
 pub fn show(
     app: &gtk::Application,
@@ -91,27 +91,29 @@ pub fn show(
     window.present();
 }
 
-pub fn about(app: &gtk::Application) {
-    let about = gtk::AboutDialog::builder()
-        .program_name("Airway")
+pub fn about(parent: Option<&gtk::Widget>) {
+    // libadwaita's About dialog: one fixed-size window whose Credits and
+    // Legal pages slide in, instead of GTK's, which resized on Credits.
+    let about = adw::AboutDialog::builder()
+        .application_name("Airway")
+        .application_icon("io.github.brent_holden.Airway")
         .version(env!("CARGO_PKG_VERSION"))
-        .comments("Play your desktop audio on AirPlay and Chromecast speakers, mirror your screen to an Apple TV, and show an iPad or iPhone's screen on this computer.")
-        .logo_icon_name("io.github.brent_holden.Airway")
+        .comments("Play your desktop audio on AirPlay and Chromecast speakers, mirror your screen to an Apple TV, and play from iPads, iPhones and Android apps on this computer.")
+        .developer_name("Brent Holden")
         .website("https://github.com/brent-holden/airway")
-        .website_label("github.com/brent-holden/airway")
+        .issue_url("https://github.com/brent-holden/airway/issues")
         .license_type(gtk::License::Gpl30)
         .copyright("© 2026 Brent Holden and Airway contributors")
-        .authors(vec!["Brent Holden".to_string(), "Claude (Anthropic)".to_string()])
+        .developers(vec!["Brent Holden", "Claude (Anthropic)"])
         .build();
     about.add_credit_section(
-        "Bundled code",
+        Some("Bundled code"),
         &[
             "playfair FairPlay SAP decryption (GPL-3.0)",
             "UxPlay FairPlay wrapper and FairPlay v2 by Juho Vähä-Herttua, F. Duncanh, Omar Roth (LGPL-2.1+) https://github.com/FDH2/UxPlay",
         ],
     );
-    about.set_application(Some(app));
-    about.present();
+    about.present(parent);
 }
 
 /// Small dialog to rename the receiver.

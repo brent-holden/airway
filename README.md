@@ -54,7 +54,7 @@ Everything is in the Airway window: the **Devices** page has your speakers, scre
 
 - **Closing the window** leaves Airway running in the background, still playing and receiving; open it again from the app grid. To quit, use **Quit** in the window's menu (☰). To have closing the window quit Airway instead, turn off **Settings → Keep Running When Closed**.
 - **Starting.** Airway opens this window when it starts. Turn on **Settings → Start in the Tray** to have it start without the window instead, including at login with **Start Airway at Login**; click the tray icon or launch Airway again to open the window.
-- **Tray icon** (optional): on GNOME with the *AppIndicator and KStatusNotifierItem Support* extension (`gnome-shell-extension-appindicator`), Airway also shows an icon in the top bar. It changes while audio or a screen is being sent; click it to open the window. Its menu has **Settings** (the window), **About** and **Quit**.
+- **Tray icon** (optional): on GNOME with the *AppIndicator and KStatusNotifierItem Support* extension (`gnome-shell-extension-appindicator`), Airway also shows an icon in the top bar. It changes while audio or a screen is being sent; click it to open the window. Its menu has **Devices** and **Settings** (which open the window on that page), **About** and **Quit**.
 
 | icon | meaning |
 |---|---|
