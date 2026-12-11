@@ -451,3 +451,44 @@ impl AppWindow {
         row
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio_out::AirPlaySink;
+
+    fn v() -> View {
+        View {
+            devices: vec![
+                AirPlaySink { node: "k".into(), label: "Kitchen".into(), ip: None, port: 7000, model: "LG".into(), args: None },
+                AirPlaySink { node: "tv".into(), label: "Den".into(), ip: None, port: 7000, model: "AppleTV14,1".into(), args: None },
+            ],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn device_subtitles_say_what_is_happening() {
+        let mut v = v();
+        assert_eq!(destination_subtitle(&v, "k", "AirPlay"), "AirPlay");
+        v.targets.push("k".into());
+        assert_eq!(destination_subtitle(&v, "k", "AirPlay"), "Playing");
+        v.targets.clear();
+        v.refused.insert("k".into(), ("blocked by its settings".into(), String::new()));
+        assert_eq!(destination_subtitle(&v, "k", "AirPlay"), "Refused: blocked by its settings");
+        v.refused.clear();
+        v.failed.insert("k".into());
+        assert!(destination_subtitle(&v, "k", "AirPlay").contains("try again"));
+    }
+
+    #[test]
+    fn tv_subtitles() {
+        let mut v = v();
+        assert_eq!(tv_subtitle(&v, "tv", "AppleTV14,1"), "Apple TV");
+        assert_eq!(tv_subtitle(&v, "x", "AppleTV3,2"), "Computer running Airway");
+        v.mirroring.push(("tv".into(), false));
+        assert_eq!(tv_subtitle(&v, "tv", "AppleTV14,1"), "Starting…");
+        v.mirroring[0].1 = true;
+        assert_eq!(tv_subtitle(&v, "tv", "AppleTV14,1"), "Mirroring");
+    }
+}

@@ -55,12 +55,7 @@ impl Controller {
                 }
             }
         }
-        // While mirroring, the TVs keep the sound alongside any speakers.
-        if self.mirror_audio {
-            sinks.push(capture::MIRROR_SINK.to_string());
-        }
-        let mut seen = std::collections::HashSet::new();
-        sinks.retain(|s| seen.insert(s.clone()));
+        let sinks = routing_sinks(sinks, self.mirror_audio);
         match audio_out::apply(&sinks, self.cfg.local_sink.as_deref()).await {
             Ok(()) => self.view.targets = applied,
             Err(e) => {
@@ -370,5 +365,34 @@ impl Controller {
             self.pw_sinks.insert(node.clone(), sink);
         }
         Ok((out, failed))
+    }
+}
+
+/// The sinks audio is routed to: each once, plus the mirroring stream's
+/// while mirroring (the TVs keep the sound alongside any speakers).
+pub(super) fn routing_sinks(mut sinks: Vec<String>, mirroring: bool) -> Vec<String> {
+    if mirroring {
+        sinks.push(capture::MIRROR_SINK.to_string());
+    }
+    let mut seen = std::collections::HashSet::new();
+    sinks.retain(|s| seen.insert(s.clone()));
+    sinks
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn routing() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        // Chromecasts and Apple TVs playing through their video player share
+        // one stream sink: listed once.
+        assert_eq!(routing_sinks(s(&[CAST_SINK, "raop.k", CAST_SINK]), false), s(&[CAST_SINK, "raop.k"]));
+        // Mirroring keeps its sink in the mix...
+        assert_eq!(routing_sinks(s(&["raop.k"]), true), s(&["raop.k", capture::MIRROR_SINK]));
+        // ...even with no speakers.
+        assert_eq!(routing_sinks(vec![], true), s(&[capture::MIRROR_SINK]));
+        assert!(routing_sinks(vec![], false).is_empty());
     }
 }

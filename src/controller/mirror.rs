@@ -160,7 +160,7 @@ impl Controller {
     /// while mirroring, else on those playing before it started.
     pub(super) async fn restore_after_mirror(&mut self, prev: Vec<String>) {
         self.mirror_audio = false;
-        let t = if self.view.targets.is_empty() { prev } else { self.view.targets.clone() };
+        let t = targets_after_mirror(&self.view.targets, prev);
         self.set_targets(t).await;
         unload_mirror_sinks().await;
     }
@@ -206,5 +206,26 @@ pub(super) async fn unload_mirror_sinks() {
         if let Some(id) = l.split_whitespace().next() {
             let _ = audio_out::pactl(&["unload-module", id]).await;
         }
+    }
+}
+
+/// Where audio goes when mirroring ends: the speakers picked while
+/// mirroring, else those playing before it started.
+pub(super) fn targets_after_mirror(current: &[String], before: Vec<String>) -> Vec<String> {
+    if current.is_empty() { before } else { current.to_vec() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn audio_after_mirroring() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        // Nothing picked meanwhile: back to what played before.
+        assert_eq!(targets_after_mirror(&[], s(&["kitchen"])), s(&["kitchen"]));
+        // Picked during mirroring: those stay (the old bug stopped them).
+        assert_eq!(targets_after_mirror(&s(&["cast:hub"]), s(&[])), s(&["cast:hub"]));
+        assert_eq!(targets_after_mirror(&s(&["cast:hub"]), s(&["kitchen"])), s(&["cast:hub"]));
     }
 }

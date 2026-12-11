@@ -762,6 +762,35 @@ mod tests {
         assert_eq!(super::play_url(&req("text/parameters", b"Start-Position: 0\r\n".to_vec())), None);
     }
 
+    #[tokio::test]
+    async fn reads_requests_with_bodies_and_keepalive() {
+        let raw = b"\r\nGET /info RTSP/1.0\r\nCSeq: 1\r\nX-Apple-Device-Name: iPad\r\n\r\n\
+                    POST /fp-setup RTSP/1.0\r\nCSeq: 2\r\nContent-Length: 4\r\n\r\nabcd";
+        let mut r = tokio::io::BufReader::new(&raw[..]);
+        let a = super::read_request(&mut r).await.unwrap().unwrap();
+        assert_eq!((a.method.as_str(), a.path.as_str(), a.protocol.as_str()), ("GET", "/info", "RTSP/1.0"));
+        // Header names are case-insensitive.
+        assert_eq!(a.header("x-apple-device-name"), Some("iPad"));
+        assert_eq!(a.header("CSEQ"), Some("1"));
+        let b = super::read_request(&mut r).await.unwrap().unwrap();
+        assert_eq!(b.body, b"abcd");
+        assert!(super::read_request(&mut r).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn refuses_huge_bodies() {
+        let raw = b"POST /x RTSP/1.0\r\nContent-Length: 999999999\r\n\r\n";
+        assert!(super::read_request(&mut tokio::io::BufReader::new(&raw[..])).await.is_err());
+    }
+
+    #[test]
+    fn volume_conversions() {
+        assert_eq!(super::db_to_linear(-144.0), 0.0);
+        assert_eq!(super::db_to_linear(0.0), 1.0);
+        assert!((super::db_to_linear(super::linear_to_db(0.25)) - 0.25).abs() < 1e-9);
+        assert_eq!(super::linear_to_db(0.0), -144.0);
+    }
+
     #[test]
     fn digest_rfc2617_example() {
         // RFC 2617 section 3.5 example

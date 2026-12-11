@@ -8,7 +8,7 @@ use ksni::menu::StandardItem;
 use ksni::{MenuItem, ToolTip};
 use tokio::sync::mpsc::UnboundedSender;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     ToggleTarget(String),
     StopSharing,
@@ -333,5 +333,117 @@ impl ksni::Tray for Tray {
             action("About", "help-about-symbolic", Command::About),
             action("Quit", "application-exit-symbolic", Command::Quit),
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio_out::AirPlaySink;
+    use crate::cast::discovery::CastDevice;
+
+    fn sink(node: &str, label: &str, model: &str) -> AirPlaySink {
+        AirPlaySink { node: node.into(), label: label.into(), ip: None, port: 7000, model: model.into(), args: None }
+    }
+
+    fn view() -> View {
+        View {
+            devices: vec![
+                sink("raop.kitchen", "kitchen", "AudioAccessory5,1"),
+                sink("raop.basement", "Basement", "AppleTV14,1"),
+                sink("raop.other", "Other Airway", "AppleTV3,2"),
+            ],
+            casts: vec![CastDevice {
+                id: "abc".into(),
+                name: "Nest Hub".into(),
+                model: "Google Nest Hub".into(),
+                addr: "192.168.0.5".parse().unwrap(),
+                port: 8009,
+                iface: "wlan0".into(),
+                members: vec![],
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn destination_lights() {
+        let mut v = view();
+        assert_eq!(v.destination_light("raop.kitchen"), Light::Off);
+        v.targets = vec!["raop.kitchen".into(), "cast:abc".into()];
+        assert_eq!(v.destination_light("raop.kitchen"), Light::On);
+        // A Chromecast is "connecting" until it reports playing.
+        assert_eq!(v.destination_light("cast:abc"), Light::Connecting);
+        v.cast_playing.insert("cast:abc".into());
+        assert_eq!(v.destination_light("cast:abc"), Light::On);
+        // Problems show only while not selected.
+        v.targets.clear();
+        v.failed.insert("raop.kitchen".into());
+        assert_eq!(v.destination_light("raop.kitchen"), Light::Failed);
+        v.failed.clear();
+        v.needs_password.insert("raop.kitchen".into());
+        assert_eq!(v.destination_light("raop.kitchen"), Light::Password);
+        v.needs_password.clear();
+        v.refused.insert("raop.kitchen".into(), ("blocked".into(), "advice".into()));
+        assert_eq!(v.destination_light("raop.kitchen"), Light::Blocked);
+    }
+
+    #[test]
+    fn destinations_are_sorted_case_insensitively() {
+        let names: Vec<String> = view().destinations().into_iter().map(|d| d.0).collect();
+        assert_eq!(names, ["Basement", "kitchen", "Nest Hub", "Other Airway"]);
+        let keys: Vec<String> = view().destinations().into_iter().map(|d| d.2).collect();
+        assert!(keys.contains(&"cast:abc".to_string()));
+    }
+
+    #[test]
+    fn mirroring_lights_and_commands() {
+        let mut v = view();
+        // Apple TVs and other Airways can be mirrored to; HomePods can't.
+        let tvs: Vec<&str> = v.tvs().iter().map(|d| d.node.as_str()).collect();
+        assert_eq!(tvs, ["raop.basement", "raop.other"]);
+        assert_eq!(v.mirror_command("raop.basement"), Command::MirrorTo("raop.basement".into()));
+        v.mirroring = vec![("raop.basement".into(), false), ("raop.other".into(), true)];
+        assert_eq!(v.tv_light("raop.basement"), Light::Connecting);
+        assert_eq!(v.tv_light("raop.other"), Light::On);
+        // Stop applies to that TV only.
+        assert_eq!(v.mirror_command("raop.other"), Command::StopMirror(Some("raop.other".into())));
+        v.mirroring.clear();
+        v.unpaired_tvs.insert("raop.basement".into());
+        assert_eq!(v.tv_light("raop.basement"), Light::Pin);
+        v.needs_password.insert("raop.basement".into());
+        assert_eq!(v.tv_light("raop.basement"), Light::Password);
+        assert_eq!(v.paired_tvs().len(), 0);
+        v.unpaired_tvs.clear();
+        assert_eq!(v.paired_tvs(), [("raop.basement".to_string(), "Basement".to_string())]);
+    }
+
+    #[test]
+    fn receiver_status_line() {
+        let mut v = view();
+        assert!(v.receiver_status().starts_with("Off"));
+        v.receiver_on = true;
+        assert!(v.receiver_status().starts_with("Waiting"));
+        v.client = Some("Mirroring from iPad".into());
+        assert_eq!(v.receiver_status(), "Mirroring from iPad");
+        v.receiver_error = Some("binding TCP 7000".into());
+        assert!(v.receiver_status().contains("binding TCP 7000"));
+    }
+
+    #[test]
+    fn page_change_detection() {
+        let a = view();
+        let mut b = a.clone();
+        b.volumes.insert("raop.kitchen".into(), 0.4);
+        // Volume changes move sliders; they don't rebuild pages.
+        assert!(!b.devices_page_differs(&a));
+        assert!(!b.settings_page_differs(&a));
+        b.targets.push("raop.kitchen".into());
+        assert!(b.devices_page_differs(&a));
+        assert!(!b.settings_page_differs(&a));
+        let mut c = a.clone();
+        c.start_in_tray = true;
+        assert!(c.settings_page_differs(&a));
+        assert!(!c.devices_page_differs(&a));
     }
 }
