@@ -1,7 +1,7 @@
 %global app_id io.github.brent_holden.Airway
 
 Name:           airway
-Version:        0.16.1
+Version:        0.17.0
 Release:        1%{?dist}
 # GitHub releases group each major.minor: 0.7.0, 0.7.1… are all in "v0.7".
 %global minor_ver %(echo %{version} | cut -d. -f1,2)
@@ -143,6 +143,14 @@ fi
 %{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %changelog
+* Fri Dec 11 2026 Brent Holden - 0.17.0-1
+- Settings → Detailed Logging: Airway's debug messages on demand, with a
+  copy in a file (Open from Settings)
+- Firewall warnings no longer flicker when a firewalld query fails
+- The receiver starts without Avahi (and says iPads can't see it)
+- Internals: controller split into modules, clippy clean, many more
+  tests, and an AirPlay receiver end-to-end test in CI
+
 * Fri Dec 11 2026 Brent Holden - 0.16.1-1
 - Stopping mirroring no longer stops speakers picked while mirroring;
   picking a speaker while mirroring keeps the sound on the TVs too
