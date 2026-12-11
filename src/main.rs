@@ -1183,9 +1183,6 @@ impl Controller {
             cast: self.view.casts.iter().map(|d| (d.name.clone(), d.addr)).collect(),
         };
         let mut issues = diagnose::firewall_issues(&inp).await;
-        if let Some((dev, _)) = diagnose::lan().await {
-            issues.extend(diagnose::route_issues(&dev, &inp.airplay).await);
-        }
         // The firewall just went from blocking to open: devices missed while
         // it blocked mDNS won't show up until something asks again.
         let fw_blocked = issues.iter().any(|i| i.fix.is_firewall());

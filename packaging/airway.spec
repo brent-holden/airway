@@ -1,7 +1,7 @@
 %global app_id io.github.brent_holden.Airway
 
 Name:           airway
-Version:        0.12.0
+Version:        0.12.1
 Release:        1%{?dist}
 # GitHub releases group each major.minor: 0.7.0, 0.7.1… are all in "v0.7".
 %global minor_ver %(echo %{version} | cut -d. -f1,2)
@@ -142,6 +142,10 @@ fi
 %{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %changelog
+* Thu Dec 10 2026 Brent Holden - 0.12.1-1
+- No more "AirPlay speakers routed through <interface>" warning; the
+  network is chosen in Settings
+
 * Thu Dec 10 2026 Brent Holden - 0.12.0-1
 - Settings → Network: receive and find devices on one interface only
   (sockets bound to it, Avahi limited to it, firewall set up for it)

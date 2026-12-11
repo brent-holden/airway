@@ -439,40 +439,6 @@ pub async fn firewall_issues(inp: &Inputs) -> Vec<Issue> {
     issues
 }
 
-/// Speakers whose traffic the kernel would send through a VPN tunnel instead
-/// of the LAN (e.g. a Tailscale subnet route covering their VLAN).
-pub async fn route_issues(lan_dev: &str, airplay: &[(String, IpAddr)]) -> Vec<Issue> {
-    let mut by_dev: std::collections::BTreeMap<String, Vec<String>> = Default::default();
-    for (name, ip) in airplay {
-        let Some(dev) = crate::net::route_iface(*ip) else { continue };
-        if dev != lan_dev && dev != "lo" {
-            by_dev.entry(dev).or_default().push(format!("{name} ({ip})"));
-        }
-    }
-    by_dev
-        .into_iter()
-        .map(|(dev, names)| {
-            let how = if dev.starts_with("tailscale") {
-                "This usually means Tailscale is accepting a subnet route that covers part of your home network. \
-                 If you don't need it while at home, run:\n    tailscale set --accept-routes=false"
-                    .to_string()
-            } else {
-                format!("Check the VPN or route that sends this traffic to {dev} (see `ip route get <address>`).")
-            };
-            Issue {
-                title: format!("AirPlay speakers routed through {dev}"),
-                detail: format!(
-                    "Traffic to {} goes through {dev} instead of your local network, so AirPlay audio to them \
-                     will fail (PipeWire's AirPlay sender can't be steered around the route; Chromecast is \
-                     unaffected).\n\n{how}",
-                    names.join(", ")
-                ),
-                fix: Fix::None,
-            }
-        })
-        .collect()
-}
-
 /// The shell command that fixes the firewall. In a Flatpak the helper is
 /// written somewhere the host can see (~/.var/app/<id>/data), because the
 /// sandbox can't change the host firewall itself.
