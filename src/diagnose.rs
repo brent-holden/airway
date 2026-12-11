@@ -202,7 +202,25 @@ impl Firewall {
     /// policies that apply to traffic from that zone to the host. None if
     /// firewalld isn't running (then nothing is blocked by it). Works
     /// unprivileged and from a Flatpak (system-talk-name FirewallD1).
+    /// The firewall in force on `iface`, or None without firewalld. A
+    /// query that fails while firewalld is running (it can time out when
+    /// busy) is retried, so a hiccup doesn't make every firewall warning
+    /// vanish for a minute.
     pub async fn load(iface: &str) -> Option<Firewall> {
+        for attempt in 0..3 {
+            if let Some(fw) = Self::load_once(iface).await {
+                return Some(fw);
+            }
+            if !firewalld_running().await {
+                return None;
+            }
+            log::debug!("firewalld query failed (attempt {}); retrying", attempt + 1);
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        }
+        None
+    }
+
+    async fn load_once(iface: &str) -> Option<Firewall> {
         use zbus::Proxy;
         const DEST: &str = "org.fedoraproject.FirewallD1";
         const PATH: &str = "/org/fedoraproject/FirewallD1";
@@ -294,6 +312,16 @@ async fn service_ports(
     };
     cache.insert(svc.to_string(), ports.clone());
     ports
+}
+
+/// Whether firewalld owns its name on the system bus.
+async fn firewalld_running() -> bool {
+    let Ok(conn) = zbus::Connection::system().await else { return false };
+    let Ok(dbus) = zbus::fdo::DBusProxy::new(&conn).await else { return false };
+    match "org.fedoraproject.FirewallD1".try_into() {
+        Ok(name) => dbus.name_has_owner(name).await.unwrap_or(false),
+        Err(_) => false,
+    }
 }
 
 // ---------------------------------------------------------------- checks

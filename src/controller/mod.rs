@@ -74,7 +74,7 @@ pub(crate) struct Controller {
     /// Questions waiting on a notification button: id -> answer, asked at.
     asking: std::collections::HashMap<u32, (tokio::sync::oneshot::Sender<receiver::access::Decision>, std::time::Instant)>,
     /// The view last sent to the window.
-    ui_view: std::sync::Mutex<String>,
+    ui_view: std::sync::Mutex<Option<View>>,
     /// The network (interface/gateway) last seen, to notice moves.
     network: Option<String>,
     /// The network changed since Airway started.
@@ -163,11 +163,12 @@ impl Controller {
             t.update(move |tray| tray.view = v).await;
         }
         // The window, when something changed.
-        let shown = format!("{:?}", self.view);
         let changed = {
             let mut last = self.ui_view.lock().unwrap();
-            let c = *last != shown;
-            *last = shown;
+            let c = last.as_ref() != Some(&self.view);
+            if c {
+                *last = Some(self.view.clone());
+            }
             c
         };
         if changed {

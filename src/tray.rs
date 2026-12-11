@@ -54,7 +54,7 @@ pub enum Command {
     Quit,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct View {
     pub devices: Vec<AirPlaySink>,
     pub casts: Vec<CastDevice>,
@@ -161,6 +161,56 @@ impl View {
         } else {
             Command::MirrorTo(node.to_string())
         }
+    }
+
+    /// Whether the window's Devices page shows something different for
+    /// `other` (volumes aside: those just move the sliders).
+    pub fn devices_page_differs(&self, o: &View) -> bool {
+        self.devices != o.devices
+            || self.casts != o.casts
+            || self.targets != o.targets
+            || self.refused != o.refused
+            || self.failed != o.failed
+            || self.needs_pin != o.needs_pin
+            || self.needs_password != o.needs_password
+            || self.cast_playing != o.cast_playing
+            || self.pending != o.pending
+            || self.mirroring != o.mirroring
+            || self.mirror_failed != o.mirror_failed
+            || self.unpaired_tvs != o.unpaired_tvs
+            || self.receiver_on != o.receiver_on
+            || self.receiver_name != o.receiver_name
+            || self.receiver_error != o.receiver_error
+            || self.client != o.client
+            || self.audio_error != o.audio_error
+            || self.mirror_error != o.mirror_error
+            || self.tv_player_audio != o.tv_player_audio
+    }
+
+    /// Paired Apple TVs (node, name), as listed under Settings → Apple TV Audio.
+    pub fn paired_tvs(&self) -> Vec<(String, String)> {
+        self.tvs()
+            .into_iter()
+            .filter(|d| crate::airplay_video::is_video_device(d) && !self.unpaired_tvs.contains(&d.node))
+            .map(|d| (d.node.clone(), d.label.clone()))
+            .collect()
+    }
+
+    /// Whether the window's Settings page shows something different for `other`.
+    pub fn settings_page_differs(&self, o: &View) -> bool {
+        self.receiver_name != o.receiver_name
+            || self.receiver_pin_on != o.receiver_pin_on
+            || self.receiver_ask != o.receiver_ask
+            || self.fullscreen != o.fullscreen
+            || self.restore_audio != o.restore_audio
+            || self.airplay2_speakers != o.airplay2_speakers
+            || self.network != o.network
+            || self.interfaces != o.interfaces
+            || self.autostart != o.autostart
+            || self.start_in_tray != o.start_in_tray
+            || self.keep_running != o.keep_running
+            || self.tv_player_audio != o.tv_player_audio
+            || self.paired_tvs() != o.paired_tvs()
     }
 
     /// The receiver's status line.

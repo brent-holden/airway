@@ -23,10 +23,9 @@ pub struct AppWindow {
     /// Groups currently on each page (replaced when the page is rebuilt).
     device_groups: RefCell<Vec<adw::PreferencesGroup>>,
     settings_groups: RefCell<Vec<adw::PreferencesGroup>>,
-    /// What each page was last built from, so a page is only rebuilt when
+    /// What the pages were last built from, so a page is only rebuilt when
     /// something on it changed (volumes just move the sliders).
-    device_shape: RefCell<String>,
-    settings_shape: RefCell<String>,
+    shown: RefCell<Option<View>>,
     /// The command the banner's button runs.
     banner_cmd: Rc<RefCell<Command>>,
     sliders: RefCell<HashMap<String, gtk::Scale>>,
@@ -121,8 +120,7 @@ impl AppWindow {
             cmd,
             device_groups: Default::default(),
             settings_groups: Default::default(),
-            device_shape: Default::default(),
-            settings_shape: Default::default(),
+            shown: Default::default(),
             banner_cmd,
             sliders: Default::default(),
             dragged: Rc::new(Cell::new(None)),
@@ -145,15 +143,8 @@ impl AppWindow {
     /// Shows `v`, rebuilding only the parts that changed.
     pub fn update(&self, v: &View) {
         self.update_banner(v);
-        let mut no_vol = v.clone();
-        no_vol.volumes.clear();
-        let devices = format!(
-            "{:?}{:?}",
-            (&no_vol.devices, &no_vol.casts, &no_vol.targets, &no_vol.refused, &no_vol.failed, &no_vol.needs_pin, &no_vol.needs_password, &no_vol.cast_playing, &no_vol.pending),
-            (&no_vol.mirroring, &no_vol.mirror_failed, &no_vol.unpaired_tvs, &no_vol.receiver_on, &no_vol.receiver_name, &no_vol.receiver_error, &no_vol.client, &no_vol.audio_error, &no_vol.mirror_error)
-        );
-        if *self.device_shape.borrow() != devices {
-            *self.device_shape.borrow_mut() = devices;
+        let last = self.shown.replace(Some(v.clone()));
+        if last.as_ref().is_none_or(|l| v.devices_page_differs(l)) {
             self.build_devices(v);
         } else if self.dragged.get().is_none_or(|t| t.elapsed() > Duration::from_millis(1500)) {
             for (k, s) in self.sliders.borrow().iter() {
@@ -163,10 +154,7 @@ impl AppWindow {
                 }
             }
         }
-        let tvs: Vec<_> = v.tvs().into_iter().filter(|d| crate::airplay_video::is_video_device(d) && !v.unpaired_tvs.contains(&d.node)).map(|d| (d.node.clone(), d.label.clone())).collect();
-        let settings = format!("{:?}", (&v.receiver_name, v.receiver_pin_on, v.receiver_ask, v.fullscreen, v.restore_audio, v.airplay2_speakers, &v.network, &v.interfaces, v.autostart, v.start_in_tray, v.keep_running, (&tvs, &v.tv_player_audio)));
-        if *self.settings_shape.borrow() != settings {
-            *self.settings_shape.borrow_mut() = settings;
+        if last.as_ref().is_none_or(|l| v.settings_page_differs(l)) {
             self.build_settings(v);
         }
     }
