@@ -35,7 +35,7 @@ pub const TIMING_PORT: u16 = 7011;
 /// Status notifications for the tray/controller.
 #[derive(Debug, Clone)]
 pub enum ReceiverEvent {
-    /// Someone is using the receiver; `what` is the status line for the menu.
+    /// Someone is using the receiver; `what` is the status line for the window.
     ClientConnected { what: String },
     ClientDisconnected,
     /// Details of what's playing (DLNA media), for the desktop's media

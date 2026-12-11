@@ -42,6 +42,7 @@ fn main() {
             client: Some("Playing \u{201c}Holiday.mp4\u{201d} from BubbleUPnP".into()),
             receiver_ask: true,
             restore_audio: true,
+            keep_running: true,
             ..Default::default()
         };
         v.cast_playing.insert("cast:abc".into());
@@ -53,6 +54,8 @@ fn main() {
             fix: airway::diagnose::Fix::Firewall,
         });
         w.update(&v);
+        // Tall enough to show every section.
+        w.window().set_default_size(460, 1180);
         w.present();
         let window = w.window().clone();
         let out = out.clone();

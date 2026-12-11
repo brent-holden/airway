@@ -201,7 +201,7 @@ fn classify(status: u16) -> Access {
     }
 }
 
-/// Short reason for the tray menu, e.g. "blocked by its AirPlay settings".
+/// Short reason shown next to the device, e.g. "blocked by its AirPlay settings".
 pub fn short_reason(access: &Access) -> &'static str {
     match access {
         Access::Ok | Access::OkWithPassword => "",
@@ -246,7 +246,7 @@ pub fn advice(name: &str, model: &str, access: &Access) -> Option<String> {
         Access::Forbidden if k == "Apple TV" => format!(
             "{name} refuses older-style AirPlay from non-Apple devices (it answered \"403 Forbidden\"); tvOS 27 \
              does this whatever its access setting says. Airway can still reach it the newer way, by pairing: click \
-             {name} in Airway's menu and type the 4-digit code the TV shows. You only do this once."
+             {name} in Airway's window and type the 4-digit code the TV shows. You only do this once."
         ),
         Access::Forbidden => format!(
             "{name} ({k}) refused AirPlay from this computer (\"403 Forbidden\"). Apple devices running version 27 \
@@ -255,11 +255,11 @@ pub fn advice(name: &str, model: &str, access: &Access) -> Option<String> {
              versions this means its access setting excludes this computer:\n\n{steps}"
         ),
         Access::NeedsPassword => format!(
-            "{name} ({k}) is protected with an AirPlay password. Click it in Airway's menu and enter the password; \
+            "{name} ({k}) is protected with an AirPlay password. Click it in Airway's window and enter the password; \
              Airway remembers it."
         ),
         Access::WrongPassword => format!(
-            "The password Airway has saved for {name} was rejected. Click {name} in Airway's menu to enter it again."
+            "The password Airway has saved for {name} was rejected. Click {name} in Airway's window to enter it again."
         ),
         Access::NeedsAuth(code) => format!(
             "{name} ({k}) asks for on-screen device verification (a PIN; it answered {code}), which PipeWire's \

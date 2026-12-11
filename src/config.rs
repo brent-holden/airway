@@ -23,13 +23,15 @@ pub struct Config {
     pub restore_audio: bool,
     /// Local sink to fall back to when sharing stops.
     pub local_sink: Option<String>,
-    /// Tray menu: list AirPlay and Chromecast destinations in separate
-    /// sections (true) or as one alphabetical list (false, the default).
-    pub group_destinations: bool,
     /// PIN iPads/iPhones must enter to use the receiver (None = no PIN).
     pub receiver_pin: Option<String>,
     /// Ask on this computer before a new device plays on the receiver.
     pub receiver_ask: bool,
+    /// Closing the window leaves Airway running in the background (else
+    /// it quits).
+    pub keep_running: bool,
+    /// The "still running in the background" notice was shown once.
+    pub told_background: bool,
     /// Stream to every AirPlay speaker with AirPlay 2 (lower delay;
     /// experimental), not just those that refuse the older AirPlay.
     pub airplay2_speakers: bool,
@@ -55,9 +57,10 @@ impl Default for Config {
             audio_targets: vec![],
             restore_audio: false,
             local_sink: None,
-            group_destinations: false,
             receiver_pin: None,
             receiver_ask: true,
+            keep_running: true,
+            told_background: false,
             airplay2_speakers: false,
             firewall_verified: None,
         }

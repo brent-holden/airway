@@ -1,6 +1,6 @@
 # Airway
 
-AirPlay and Chromecast for your Linux desktop. Airway is a tray app that lets you:
+AirPlay and Chromecast for your Linux desktop. Airway is an app that lets you:
 
 - **play your desktop audio** on AirPlay speakers, Apple TVs and Chromecasts, one at a time or several at once;
 - **mirror your screen**, or a single window, **to an Apple TV or another computer running Airway**, with sound;
@@ -45,21 +45,25 @@ Ubuntu's own codecs cover screen mirroring, so there's nothing else to add.
 
 ### First run
 
-1. Launch **Airway** from the app grid. Its window opens. Airway keeps running when you close the window; open it again from the app grid. On GNOME, a tray icon is also available with the *AppIndicator and KStatusNotifierItem Support* extension (`gnome-shell-extension-appindicator`).
-2. If the top of the window or tray menu shows 🛑 or ⚠️ warnings about the firewall, click **Fix firewall…**. The RPM fixes it after asking for your password; the Flatpak shows a command to paste into a terminal.
+1. Launch **Airway** from the app grid. Its window opens.
+2. If the top of the window shows 🛑 or ⚠️ warnings about the firewall, click **Fix firewall…**. The RPM fixes it after asking for your password; the Flatpak shows a command to paste into a terminal.
 
 ## Using Airway
 
-Everything is in the Airway window, and in the tray menu if you have the tray icon (left-click the icon to open the window). With **Start Airway at login**, it starts in the background without opening the window.
+Everything is in the Airway window.
+
+- **Closing the window** leaves Airway running in the background, still playing and receiving; open it again from the app grid. To quit, use **Quit** in the window's menu (☰). To have closing the window quit Airway instead, turn off **Settings → Keep running in the background when the window is closed**.
+- **Start Airway at login** starts it in the background without opening the window.
+- **Tray icon** (optional): on GNOME with the *AppIndicator and KStatusNotifierItem Support* extension (`gnome-shell-extension-appindicator`), Airway also shows an icon in the top bar. It changes while audio or a screen is being sent; click it to open the window.
 
 | icon | meaning |
 |---|---|
 | 🟢 | working (for the receiver: listening) |
 | 🟡 | connecting |
-| 🔴 | the last attempt failed; the menu says why, and clicking tries again |
+| 🔴 | the last attempt failed; the window says why, and clicking tries again |
 | 🔢 | an Apple TV to pair: click it and type the code the TV shows |
 | 🔒 | needs a password: click it to enter it |
-| 🛑 | the firewall blocks something: click **❗ Fix firewall…** |
+| 🛑 | the firewall blocks something: click **Fix firewall…** |
 | ⚠️ | something else needs attention: see **Show details…** |
 
 **Send audio to.** Tick one or more speakers to play your desktop audio there, and **This computer** to bring it back. In the window, each speaker you're sending to has its own volume slider; your keyboard's volume keys change the volume of everything you're sending to. Chromecasts play in sync with each other; AirPlay and Chromecast together can't be synced. Expect about 2 s of delay to AirPlay and 3–5 s to Chromecast, so it suits music better than video. **Settings → Low-latency AirPlay 2 to speakers** (experimental) streams to AirPlay speakers the way Airway streams to Apple TVs, with much less delay; a speaker that can't do it is sent audio the usual way.
@@ -70,7 +74,7 @@ HomePods and Macs on version 27 refuse the older AirPlay that PipeWire uses, so 
 
 **Receiver.** Turn it on, then pick **Airway** under *Screen Mirroring* on your iPad or iPhone. Its screen appears in a window: double-click or press <kbd>F11</kbd> for full screen. The window keeps its size, and full screen opens on the monitor you last used it on. To keep it above other windows, press <kbd>Alt</kbd>+<kbd>Space</kbd> and choose *Always on Top*. The first time a new device tries to play here, Airway asks you in a notification: **Allow** (until Airway quits), **Always allow**, or **Deny**. To require a code on iPads and iPhones instead, set **Settings → Receiver PIN**. **Settings → Ask before new devices play here** turns the question off, and **Forget allowed devices** clears the always-allowed list.
 
-**Android.** With the receiver on, Airway is also a DLNA media renderer: Android apps that send to DLNA or UPnP devices list it under the receiver's name. Videos open in the same window as mirroring, photos stay on screen until the app moves on (the next one replaces it in the same window), and music plays without a window. The app controls play, pause, seeking and volume; **Disconnect** in the menu stops it.
+**Android.** With the receiver on, Airway is also a DLNA media renderer: Android apps that send to DLNA or UPnP devices list it under the receiver's name. Videos open in the same window as mirroring, photos stay on screen until the app moves on (the next one replaces it in the same window), and music plays without a window. The app controls play, pause, seeking and volume; **Disconnect** in the window stops it.
 
 To play videos, music and photos:
 
@@ -103,20 +107,20 @@ The first time you use an Apple TV, Airway pairs with it; one pairing covers aud
 
 ## Troubleshooting
 
-Airway checks for common problems itself and lists them at the top of the tray menu; **Show details…** explains each one.
+Airway checks for common problems itself and lists them at the top of the window; **Details…** explains each one.
 
 | problem | what to do |
 |---|---|
-| 🛑 *Firewall blocks…* | Click **❗ Fix firewall…**. The receiver's rules only cover the network they were set up on, so after you move to another one, Airway notifies you and its **Fix firewall…** button sets them up again. |
-| No speakers or TVs show up | Usually the firewall blocking Bonjour (mDNS); the top of the menu says if so, and **❗ Fix firewall…** opens it. Devices appear within 30 seconds of it opening. Otherwise, check that this computer is on the same network as your devices (not a guest Wi-Fi). |
-| ⚠️ *The firewall (ufw) may block Airway* (Ubuntu) | Airway can't read ufw's rules. If you've turned ufw on, click **❗ Fix firewall…**. The warning clears once a TV or Chromecast has streamed from your computer. |
+| 🛑 *Firewall blocks…* | Click **Fix firewall…**. The receiver's rules only cover the network they were set up on, so after you move to another one, Airway notifies you and its **Fix firewall…** button sets them up again. |
+| No speakers or TVs show up | Usually the firewall blocking Bonjour (mDNS); the top of the window says if so, and **Fix firewall…** opens it. Devices appear within 30 seconds of it opening. Otherwise, check that this computer is on the same network as your devices (not a guest Wi-Fi). |
+| ⚠️ *The firewall (ufw) may block Airway* (Ubuntu) | Airway can't read ufw's rules. If you've turned ufw on, click **Fix firewall…**. The warning clears once a TV or Chromecast has streamed from your computer. |
 | An Apple device says *403 Forbidden* | Apple TVs on tvOS 27 only accept paired senders: click one to pair. HomePods and Macs are streamed with AirPlay 2, which needs their access setting at *Anyone on the Same Network* (see *Send audio to* above); with *Only People Sharing This Home* they refuse this computer. |
 | An iPad's mirrored screen is garbled | The RPM needs RPM Fusion's H.264 decoder: `sudo dnf install libavcodec-freeworld`. |
 | The iPad doesn't list Airway | Check that the receiver is on (🟢) and the iPad is on the same network. |
-| An Android app doesn't list Airway | Check that the receiver is on (🟢) and the firewall allows the receiver (the top of the menu says if not). Some apps only search when opened: reopen the app. |
+| An Android app doesn't list Airway | Check that the receiver is on (🟢) and the firewall allows the receiver (the top of the window says if not). Some apps only search when opened: reopen the app. |
 | A device can't play after you clicked *Deny* | It isn't asked about again for a minute. Try again after that. |
 | An Apple TV says "too many attempts" | Wait a minute or two and try pairing again. |
-| Mirroring to another computer fails with a timeout | Its firewall blocks the receiver: on that computer, click **❗ Fix firewall…** in Airway. |
+| Mirroring to another computer fails with a timeout | Its firewall blocks the receiver: on that computer, click **Fix firewall…** in Airway. |
 
 **Logs:** `journalctl --user -t airway -f`.
 

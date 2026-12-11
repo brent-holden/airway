@@ -65,7 +65,7 @@ fn detect_ufw() -> FirewallKind {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Issue {
-    /// One line for the tray menu.
+    /// One line for the top of the window.
     pub title: String,
     /// Explanation + what to do, for the details window.
     pub detail: String,
@@ -336,14 +336,14 @@ pub async fn firewall_issues(inp: &Inputs) -> Vec<Issue> {
     let fix = fix.as_str();
 
     // Discovery: speakers and TVs answer mDNS (Bonjour) queries on UDP 5353.
-    // Blocked, nothing ever shows up in the menu.
+    // Blocked, nothing ever shows up in the window.
     let sample = gw.unwrap_or(IpAddr::from([192, 168, 0, 1]));
     if !fw.allows(Proto::Udp, 5353, sample) {
         issues.push(Issue {
             title: "Firewall blocks finding speakers and TVs".into(),
             detail: format!(
                 "Airway finds AirPlay speakers, Apple TVs and Chromecasts with Bonjour (mDNS): they answer on UDP port \
-                 5353, which your firewall (zone \"{}\") rejects. That's why no devices show up in the menu.\n\n{fix}",
+                 5353, which your firewall (zone \"{}\") rejects. That's why no devices show up in Airway.\n\n{fix}",
                 fw.zone
             ),
             fix: Fix::Firewall,
@@ -534,7 +534,7 @@ pub async fn avahi_running() -> bool {
     dbus.name_has_owner(name).await.unwrap_or(false)
 }
 
-/// Why no devices might show up, after a while with an empty menu.
+/// Why no devices might show up, after a while with an empty device list.
 pub fn nothing_found_issue(avahi: bool, firewall_suspect: bool) -> Issue {
     if !avahi {
         return Issue {

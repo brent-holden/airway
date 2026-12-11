@@ -717,11 +717,6 @@ impl Controller {
                     }
                 }
             }
-            Command::ToggleGrouping => {
-                self.cfg.group_destinations = !self.cfg.group_destinations;
-                self.view.group_destinations = self.cfg.group_destinations;
-                self.cfg.save();
-            }
             Command::ToggleAutostart => {
                 let on = !autostart_path().exists();
                 if let Err(e) = set_autostart(on) {
@@ -743,6 +738,29 @@ impl Controller {
                 }
             }
             Command::Quit => return false,
+            Command::WindowClosed => {
+                if !self.cfg.keep_running {
+                    return false;
+                }
+                if !self.cfg.told_background {
+                    self.cfg.told_background = true;
+                    self.cfg.save();
+                    if let Some(n) = &self.notifier {
+                        n.notify(
+                            "Airway is still running",
+                            "It keeps playing and receiving in the background. Open it again from the app grid; to quit, use Quit in its menu.",
+                            &[],
+                            0,
+                        )
+                        .await;
+                    }
+                }
+            }
+            Command::ToggleKeepRunning => {
+                self.cfg.keep_running = !self.cfg.keep_running;
+                self.view.keep_running = self.cfg.keep_running;
+                self.cfg.save();
+            }
         }
         true
     }
@@ -927,7 +945,7 @@ impl Controller {
                 self.cfg.save();
             }
             if firewall_maybe || matches!(diagnose::firewall_kind().await, diagnose::FirewallKind::Ufw { enabled: None | Some(true) }) {
-                format!("{label} couldn't reach this computer to fetch the stream: the firewall (ufw) is probably blocking it. Use ❗ Fix firewall…, then try again.")
+                format!("{label} couldn't reach this computer to fetch the stream: the firewall (ufw) is probably blocking it. Use Fix firewall…, then try again.")
             } else if firewall_blocked {
                 format!("{label} couldn't reach this computer to fetch the stream: the firewall blocks it. Use 🛑 Fix firewall…, then try again.")
             } else {
@@ -1144,7 +1162,7 @@ impl Controller {
         }
         self.fw_was_blocked = fw_blocked;
         // Newly blocked (moved to another network, or the rules were
-        // removed): say so outside the menu too, once, with the fix.
+        // removed): say so outside the window too, once, with the fix.
         let hard_blocked = issues.iter().any(|i| i.fix == diagnose::Fix::Firewall);
         if hard_blocked && self.fw_note == 0 {
             if let Some(n) = &self.notifier {
@@ -1397,8 +1415,8 @@ async fn controller(
             fullscreen: cfg.fullscreen,
             restore_audio: cfg.restore_audio,
             receiver_ask: cfg.receiver_ask,
+            keep_running: cfg.keep_running,
             airplay2_speakers: cfg.airplay2_speakers,
-            group_destinations: cfg.group_destinations,
             receiver_pin_on: cfg.receiver_pin.is_some(),
             autostart: autostart_path().exists(),
             ..Default::default()

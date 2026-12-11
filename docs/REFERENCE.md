@@ -58,7 +58,7 @@ Screen mirroring needs H.264 in both directions, and stock Fedora's support is l
 
 | package (RPM Fusion) | what it's for | without it |
 |---|---|---|
-| `libavcodec-freeworld` | decoding an iPad's mirrored screen (`avdec_h264`) | garbled picture, and a warning in the tray |
+| `libavcodec-freeworld` | decoding an iPad's mirrored screen (`avdec_h264`) | garbled picture, and a warning in the window |
 | `gstreamer1-plugins-ugly` | encoding your screen for an Apple TV (`x264enc`) | Fedora's OpenH264 encoder: slower, lower quality |
 
 GPU encoding and decoding are faster still and use far less CPU. They need RPM Fusion's nonfree repository:

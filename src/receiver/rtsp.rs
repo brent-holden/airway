@@ -742,7 +742,7 @@ pub async fn serve(shared: Arc<Shared>, sock: TcpStream, peer: SocketAddr, id: u
     s.stop_all();
     if s.streaming {
         log::info!("client disconnected");
-        // Not when another client took over: the menu shows that one now.
+        // Not when another client took over: the window shows that one now.
         if shared.release(id) || shared.floor.is_free() {
             let _ = shared.events.send(ReceiverEvent::ClientDisconnected);
         }
