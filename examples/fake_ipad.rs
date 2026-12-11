@@ -274,9 +274,11 @@ fn main() -> Result<()> {
         "x264enc tune=zerolatency speed-preset=ultrafast key-int-max=30"
     };
     println!("encoder: {enc}");
+    // A clock on the test picture, when the pango plugin is installed.
+    let overlay = if gst::ElementFactory::find("timeoverlay").is_some() { "timeoverlay font-desc=\"Sans 48\" ! " } else { "" };
     let venc = gst::parse::launch(&format!(
         "videotestsrc is-live=true pattern=ball ! video/x-raw,width=1280,height=960,framerate=30/1 ! \
-         timeoverlay font-desc=\"Sans 48\" ! videoconvert ! {enc} ! h264parse ! \
+         {overlay}videoconvert ! {enc} ! h264parse ! \
          video/x-h264,stream-format=avc,alignment=au ! appsink name=out sync=false"
     ))?
     .downcast::<gst::Pipeline>()
