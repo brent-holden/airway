@@ -119,6 +119,7 @@ Airway checks for common problems itself and lists them at the top of the window
 | An Apple device says *403 Forbidden* | Apple TVs on tvOS 27 only accept paired senders: click one to pair. HomePods and Macs are streamed with AirPlay 2, which needs their access setting at *Anyone on the Same Network* (see *Send audio to* above); with *Only People Sharing This Home* they refuse this computer. |
 | An iPad's mirrored screen is garbled | The RPM needs RPM Fusion's H.264 decoder: `sudo dnf install libavcodec-freeworld`. |
 | The iPad doesn't list Airway | Check that the receiver is on (🟢) and the iPad is on the same network. |
+| An Apple TV says *Playing* but stays silent | Its sound probably goes to a Bluetooth speaker or headphones (*Settings → Video and Audio → Audio Output* on the TV), which drops the low-latency audio Airway sends. Turn it on under **Settings → Apple TV Audio** in Airway: it then plays through the TV's video player, like mirroring's sound, with a few seconds more delay. |
 | An Android app doesn't list Airway | Check that the receiver is on (🟢) and the firewall allows the receiver (the top of the window says if not). Some apps only search when opened: reopen the app. |
 | A device can't play after you clicked *Deny* | It isn't asked about again for a minute. Try again after that. |
 | An Apple TV says "too many attempts" | Wait a minute or two and try pairing again. |

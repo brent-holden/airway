@@ -35,6 +35,10 @@ pub struct Config {
     /// Start in the tray, without opening the window (every start,
     /// including at login).
     pub start_in_tray: bool,
+    /// Apple TVs (device ids) whose audio plays through their video player
+    /// (the Chromecast MP3 stream): for TVs whose sound goes to a Bluetooth
+    /// speaker, which drops AirPlay 2 realtime audio.
+    pub tv_player_audio: Vec<String>,
     /// Interface to receive and find devices on (None = all, with the
     /// default route's as the LAN).
     pub network: Option<String>,
@@ -69,6 +73,7 @@ impl Default for Config {
             told_background: false,
             start_in_tray: false,
             network: None,
+            tv_player_audio: vec![],
             airplay2_speakers: false,
             firewall_verified: None,
         }

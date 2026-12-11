@@ -164,7 +164,8 @@ impl AppWindow {
                 }
             }
         }
-        let settings = format!("{:?}", (&v.receiver_name, v.receiver_pin_on, v.receiver_ask, v.fullscreen, v.restore_audio, v.airplay2_speakers, &v.network, &v.interfaces, v.autostart, v.start_in_tray, v.keep_running));
+        let tvs: Vec<_> = v.tvs().into_iter().filter(|d| crate::airplay_video::is_video_device(d) && !v.unpaired_tvs.contains(&d.node)).map(|d| (d.node.clone(), d.label.clone())).collect();
+        let settings = format!("{:?}", (&v.receiver_name, v.receiver_pin_on, v.receiver_ask, v.fullscreen, v.restore_audio, v.airplay2_speakers, &v.network, &v.interfaces, v.autostart, v.start_in_tray, v.keep_running, (&tvs, &v.tv_player_audio)));
         if *self.settings_shape.borrow() != settings {
             *self.settings_shape.borrow_mut() = settings;
             self.build_settings(v);
@@ -273,7 +274,9 @@ impl AppWindow {
             };
             let row = adw::ActionRow::builder().title(glib::markup_escape_text(&name).as_str()).subtitle(glib::markup_escape_text(&subtitle).as_str()).build();
             row.add_prefix(&gtk::Image::from_icon_name(icon));
-            if selected && !busy {
+            // (An Apple TV playing through its video player shares the
+            // Chromecast stream, so it has no volume of its own here.)
+            if selected && !busy && !v.tv_player_audio.contains(&key) {
                 row.add_suffix(&self.volume_slider(&key, v.volumes.get(&key).copied().unwrap_or(1.0)));
             }
             match v.destination_light(&key) {
@@ -401,6 +404,20 @@ impl AppWindow {
             Command::ToggleAirPlay2,
         ));
         groups.push(play);
+
+        // Apple TVs whose sound goes to a Bluetooth speaker drop AirPlay 2
+        // audio; their video player (as when mirroring) plays it.
+        let tvs: Vec<_> = v.tvs().into_iter().filter(|d| crate::airplay_video::is_video_device(d) && !v.unpaired_tvs.contains(&d.node)).collect();
+        if !tvs.is_empty() {
+            let g = adw::PreferencesGroup::builder()
+                .title("Apple TV Audio")
+                .description("Turn this on for an Apple TV whose sound goes to a Bluetooth speaker or headphones, if it stays silent when you send it audio. It plays through the TV's video player instead: a few seconds more delay, and not in sync with other speakers.")
+                .build();
+            for d in tvs {
+                g.add(&self.switch_row(&d.label, Some("Play through the TV's video player"), v.tv_player_audio.contains(&d.node), Command::ToggleTvPlayerAudio(d.node.clone())));
+            }
+            groups.push(g);
+        }
 
         let net = adw::PreferencesGroup::builder().title("Network").build();
         net.add(&self.network_row(v));

@@ -26,6 +26,7 @@ Building, packaging, how Airway works inside, and how to test it. For using Airw
 
 - **Pairing:** HomeKit-style (SRP-6a, Ed25519, X25519, ChaCha20-Poly1305), compatible with [pyatv](https://github.com/postlund/pyatv). Whether a TV needs its password as the pairing code comes from status flag `0x80` in its `/info`.
 - **Audio:** AirPlay 2 realtime audio. Each TV gets a PipeWire null sink, whose monitor is streamed as ChaCha20-encrypted RTP. The TVs sync their clocks to Airway's timing server (UDP 7014), and sync packets once a second say which RTP time plays at which NTP time. Every stream's sample counter is placed on the wall clock (anchored when its first audio arrives, smoothed, and pulled back past 10 ms of drift), so several TVs fed the same audio play it at the same moment. Volume is the TV's own: `SET_PARAMETER volume` (-30 to 0 dB, -144 muted).
+- **Audio through the video player** (Settings → Apple TV Audio): for a TV whose sound goes to a Bluetooth speaker, which drops AirPlay 2 realtime audio, Airway serves it the Chromecast MP3 stream and starts it with the same play-queue request as mirroring (`PlaySession`). `CastManager` keeps the stream up while such TVs use it.
 - **Screen mirroring:** the screen or window is captured through the xdg-desktop-portal ScreenCast API, encoded to H.264 and AAC, and served as live HLS on port 8091. The TV is told to play it with the AirPlay 2 "play queue" flow that modern tvOS needs (a remote-control stream plus `/command` with `insertPlayQueueItem`), following [pyatv PR #2846](https://github.com/postlund/pyatv/pull/2846).
 - **Several TVs:** one capture and HLS stream serves every TV being mirrored to; the stream server allows each TV's address and counts what each fetched, and each TV's session is confirmed, ticked and stopped on its own. The capture stops with the last TV.
 - **Window sharing:** GNOME sends a shared window inside a display-sized frame, with the window's rectangle as crop metadata. With fractional scaling that rectangle is at the monitor scale while the frame is drawn at the next whole scale, so Airway corrects it (by `ceil(scale) / scale`) and crops with `videocrop`.
@@ -84,6 +85,7 @@ cargo run --example fake_ipad -- 127.0.0.1 10 1234 # ... with a receiver PIN
 cargo run --example route_test -- <sinkA> <sinkB>  # audio routing using two local sinks
 cargo run --example cast_test -- "Living Room speaker" 15  # live Cast session to a named device
 cargo run --example multizone -- "Group name"      # members of a Cast speaker group
+cargo run --example cast_tls_probe -- <ip>         # just the Cast TLS handshake with a device
 cargo run --example airplay_probe                  # which AirPlay speakers accept this computer
 cargo run --example airplay_password_test          # password-protected AirPlay against a stand-in receiver
 cargo run --example password_flag_probe            # which AirPlay devices have "Require Password" on

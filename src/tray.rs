@@ -33,6 +33,8 @@ pub enum Command {
     ToggleKeepRunning,
     /// "Start in the tray".
     ToggleStartInTray,
+    /// Play an Apple TV's audio through its video player (node).
+    ToggleTvPlayerAudio(String),
     /// Interface to receive and find devices on (None = automatic).
     SetNetwork(Option<String>),
     RenameReceiver,
@@ -71,6 +73,8 @@ pub struct View {
     pub receiver_ask: bool,
     pub keep_running: bool,
     pub start_in_tray: bool,
+    /// Apple TV nodes whose audio plays through their video player.
+    pub tv_player_audio: std::collections::HashSet<String>,
     /// The chosen interface (None = automatic), and the ones to choose from.
     pub network: Option<String>,
     pub interfaces: Vec<crate::net::NetIface>,

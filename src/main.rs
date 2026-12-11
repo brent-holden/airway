@@ -200,6 +200,9 @@ struct Controller {
     client_note: u32,
     /// The "firewall blocks Airway" notification (0: none showing).
     fw_note: u32,
+    /// Apple TVs playing the Chromecast stream in their video player:
+    /// node -> (session, address).
+    tv_streams: std::collections::HashMap<String, (session::PlaySession, std::net::IpAddr)>,
     /// AirPlay speakers that refuse the older AirPlay (403) and are streamed
     /// with AirPlay 2.
     ap2_speakers: std::collections::HashSet<String>,
@@ -271,6 +274,18 @@ impl Controller {
             Err(e) => log::warn!("listing AirPlay speakers: {e:#}"),
         }
         self.view.interfaces = airway::net::interfaces();
+        self.update_tv_player_view();
+    }
+
+    /// Which listed Apple TVs play audio through their video player.
+    fn update_tv_player_view(&mut self) {
+        self.view.tv_player_audio = self
+            .view
+            .devices
+            .iter()
+            .filter(|d| airplay_video::device_id(d).is_some_and(|id| self.cfg.tv_player_audio.contains(&id)))
+            .map(|d| d.node.clone())
+            .collect();
     }
 
     /// Chromecasts on the chosen network.
@@ -331,6 +346,8 @@ impl Controller {
                 }
             }
         }
+        let mut seen = std::collections::HashSet::new();
+        sinks.retain(|s| seen.insert(s.clone()));
         match audio_out::apply(&sinks, self.cfg.local_sink.as_deref()).await {
             Ok(()) => self.view.targets = applied,
             Err(e) => {
@@ -438,7 +455,7 @@ impl Controller {
     async fn refresh_volumes(&mut self) {
         let targets = self.view.targets.clone();
         self.view.volumes.retain(|k, _| targets.contains(k));
-        for t in targets.iter().filter(|t| !t.starts_with("cast:")) {
+        for t in targets.iter().filter(|t| !t.starts_with("cast:") && !self.tv_streams.contains_key(*t)) {
             if let Some(s) = self.ap2.get(t) {
                 self.view.volumes.insert(t.clone(), s.volume());
                 continue;
@@ -816,6 +833,27 @@ impl Controller {
                     }
                 }
             }
+            Command::ToggleTvPlayerAudio(node) => {
+                let id = self.view.devices.iter().find(|d| d.node == node).and_then(airplay_video::device_id);
+                if let Some(id) = id {
+                    if let Some(i) = self.cfg.tv_player_audio.iter().position(|x| *x == id) {
+                        self.cfg.tv_player_audio.remove(i);
+                    } else {
+                        self.cfg.tv_player_audio.push(id);
+                    }
+                    self.cfg.save();
+                    self.update_tv_player_view();
+                    // Re-route it the new way if audio is going there now.
+                    if self.view.targets.contains(&node) {
+                        if let Some(s) = self.ap2.remove(&node) {
+                            s.stop().await;
+                        }
+                        self.stop_tv_stream(&node).await;
+                        let t = self.view.targets.clone();
+                        self.set_targets(t).await;
+                    }
+                }
+            }
             Command::ToggleStartInTray => {
                 self.cfg.start_in_tray = !self.cfg.start_in_tray;
                 self.view.start_in_tray = self.cfg.start_in_tray;
@@ -1148,6 +1186,49 @@ impl Controller {
             .is_some_and(|id| self.pairings.get(&id).is_some())
     }
 
+    /// Whether an Apple TV's audio plays through its video player (Settings
+    /// → Apple TV Audio).
+    fn tv_player_audio(&self, node: &str) -> bool {
+        self.view
+            .devices
+            .iter()
+            .find(|d| d.node == node)
+            .and_then(airplay_video::device_id)
+            .is_some_and(|id| self.cfg.tv_player_audio.contains(&id))
+    }
+
+    /// Has an Apple TV play the Chromecast MP3 stream in its video player
+    /// (the route mirroring's sound takes, which works when the TV's sound
+    /// goes to a Bluetooth speaker; AirPlay 2 realtime audio doesn't).
+    async fn start_tv_stream(&mut self, node: &str) -> Result<()> {
+        let (dev, addr, iface, id) = self.tv(node)?;
+        let addr = airplay_video::reachable(addr, &dev).await;
+        let cred = self.pairings.get(&id).cloned().ok_or_else(|| anyhow::anyhow!("not paired"))?;
+        let url = self.cast.stream_url(addr.ip(), iface.as_deref().unwrap_or("")).await?;
+        let pw = self.saved_password(&dev);
+        log::info!("{} plays audio through its video player: {url}", dev.label);
+        let sess = session::PlaySession::start(addr, iface.as_deref(), &cred, &url, &self.cfg.receiver_name, pw.as_deref()).await;
+        let sess = match sess {
+            Ok(s) => s,
+            Err(e) => {
+                self.cast.revoke(addr.ip());
+                self.cast.set_external(self.tv_streams.len()).await;
+                return Err(e);
+            }
+        };
+        self.tv_streams.insert(node.to_string(), (sess, addr.ip()));
+        self.cast.set_external(self.tv_streams.len()).await;
+        Ok(())
+    }
+
+    async fn stop_tv_stream(&mut self, node: &str) {
+        if let Some((sess, ip)) = self.tv_streams.remove(node) {
+            sess.stop().await;
+            self.cast.revoke(ip);
+        }
+        self.cast.set_external(self.tv_streams.len()).await;
+    }
+
     /// Speakers streamed with AirPlay 2 (transient pairing) rather than
     /// PipeWire's older AirPlay: those that refuse the older one (HomePods
     /// and Macs on version 27), and every AirPlay speaker with the
@@ -1200,9 +1281,27 @@ impl Controller {
                 s.stop().await;
             }
         }
+        // Apple TVs playing through their video player, no longer selected.
+        let gone: Vec<String> = self.tv_streams.keys().filter(|n| !nodes.contains(n)).cloned().collect();
+        for n in gone {
+            self.stop_tv_stream(&n).await;
+        }
         let mut out = vec![];
         let mut failed: Vec<(String, String)> = vec![];
         for node in nodes {
+            if self.is_paired_tv(node) && self.tv_player_audio(node) {
+                if !self.tv_streams.contains_key(node) {
+                    if let Err(e) = self.start_tv_stream(node).await {
+                        let label = self.view.devices.iter().find(|d| &d.node == node).map(|d| d.label.clone()).unwrap_or_default();
+                        failed.push((node.clone(), format!("{label}: {e:#}")));
+                        continue;
+                    }
+                }
+                if !out.iter().any(|s| s == CAST_SINK) {
+                    out.push(CAST_SINK.to_string());
+                }
+                continue;
+            }
             if let Some(s) = self.ap2.get(node) {
                 out.push(s.sink.clone());
                 continue;
@@ -1583,6 +1682,7 @@ async fn controller(
         fw_note: 0,
         prompts_tx,
         ap2_speakers: Default::default(),
+        tv_streams: Default::default(),
         asking: Default::default(),
         ui_view: Default::default(),
         network: None,
@@ -1707,7 +1807,22 @@ async fn controller(
             Some(p) = prompts_rx.recv() => c.ask_allow(p).await,
             Some(ev) = cast_rx.recv() => c.cast_event(ev).await,
             Some(d) = casts_rx.recv() => c.set_casts(d),
-            _ = mirror_tick.tick(), if c.mirror.is_some() => {
+            _ = mirror_tick.tick(), if c.mirror.is_some() || !c.tv_streams.is_empty() => {
+                // Apple TVs playing audio through their video player: keep
+                // them alive (and playing); drop one whose session ended.
+                let mut dead = vec![];
+                for (node, (sess, _)) in c.tv_streams.iter_mut() {
+                    if let Err(e) = sess.tick().await {
+                        dead.push((node.clone(), e));
+                    }
+                }
+                for (node, e) in dead {
+                    log::warn!("audio through {node}'s video player ended: {e:#}");
+                    let t: Vec<String> = c.view.targets.iter().filter(|n| **n != node).cloned().collect();
+                    c.stop_tv_stream(&node).await;
+                    c.set_targets(t).await;
+                    c.view.audio_error = Some(format!("Audio stopped: {e:#}"));
+                }
                 let mut ended = vec![];
                 if let Some(m) = c.mirror.as_mut() {
                     for t in m.tvs.iter_mut() {
@@ -1790,6 +1905,10 @@ async fn controller(
     log::info!("shutting down");
     if !c.view.targets.is_empty() {
         let _ = audio_out::apply(&[], c.cfg.local_sink.as_deref()).await;
+    }
+    let tvs: Vec<String> = c.tv_streams.keys().cloned().collect();
+    for n in tvs {
+        c.stop_tv_stream(&n).await;
     }
     c.cast.shutdown().await;
     c.stop_mirror().await;
