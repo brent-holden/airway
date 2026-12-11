@@ -1757,6 +1757,7 @@ fn main() -> Result<()> {
     }
 
     gstreamer::init()?;
+    adw::init()?;
     icons::install();
     // One instance: launching Airway again (from the app grid) opens the
     // running one's window.

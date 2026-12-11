@@ -29,7 +29,7 @@ podman run --rm \
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
-    build-essential pkg-config cargo rustc libssl-dev libgtk-4-dev \
+    build-essential pkg-config cargo rustc libssl-dev libgtk-4-dev libadwaita-1-dev \
     libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev dpkg-dev ca-certificates >/dev/null
 
 cp -a /src /build && cd /build
