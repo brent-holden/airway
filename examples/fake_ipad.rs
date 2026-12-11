@@ -267,8 +267,11 @@ fn main() -> Result<()> {
     // Real iPads send High profile; use a High-profile encoder when available.
     let enc = if gst::ElementFactory::find("vah264enc").is_some() {
         "vah264enc ! video/x-h264,profile=high"
-    } else {
+    } else if gst::ElementFactory::find("openh264enc").is_some() {
         "openh264enc"
+    } else {
+        // (CI containers: x264 from gst-plugins-ugly.)
+        "x264enc tune=zerolatency speed-preset=ultrafast key-int-max=30"
     };
     println!("encoder: {enc}");
     let venc = gst::parse::launch(&format!(

@@ -1,0 +1,101 @@
+//! Runs the AirPlay receiver in-process with a headless video output, so
+//! `fake_ipad` can test the whole receiver protocol without a desktop (CI):
+//!
+//!   cargo run --example receiver_harness -- 30 &
+//!   cargo run --example fake_ipad -- 127.0.0.1 5
+//!
+//! Exits after the given seconds; prints how many video frames arrived.
+
+use airway::receiver::{Receiver, ReceiverEvent, ReceiverSettings, UiRequest};
+use gstreamer as gst;
+use gstreamer::prelude::*;
+use gstreamer_app as gst_app;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    gst::init()?;
+    let secs: u64 = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(30);
+    let (ui_tx, ui_rx) = async_channel::unbounded::<UiRequest>();
+    let frames = Arc::new(AtomicU64::new(0));
+    let f = frames.clone();
+    // Stands in for the GTK side: video goes to a fakesink, counted.
+    std::thread::spawn(move || {
+        let mut current: Option<gst::Pipeline> = None;
+        while let Ok(req) = ui_rx.recv_blocking() {
+            match req {
+                UiRequest::OpenVideo { reply, .. } => {
+                    if let Some(p) = current.take() {
+                        let _ = p.set_state(gst::State::Null);
+                    }
+                    let pipeline = gst::Pipeline::default();
+                    let src = gst_app::AppSrc::builder()
+                        .caps(&"video/x-h264,stream-format=byte-stream,alignment=au".parse::<gst::Caps>().unwrap())
+                        .is_live(true)
+                        .do_timestamp(true)
+                        .format(gst::Format::Time)
+                        .build();
+                    let sink = gst::ElementFactory::make("fakesink").property("sync", false).build().unwrap();
+                    pipeline.add_many([src.upcast_ref(), &sink]).unwrap();
+                    src.link(&sink).unwrap();
+                    let f = f.clone();
+                    sink.static_pad("sink").unwrap().add_probe(gst::PadProbeType::BUFFER, move |_, _| {
+                        f.fetch_add(1, Ordering::Relaxed);
+                        gst::PadProbeReturn::Ok
+                    });
+                    pipeline.set_state(gst::State::Playing).unwrap();
+                    current = Some(pipeline);
+                    let _ = reply.send(Some(src));
+                }
+                UiRequest::CloseVideo { .. } => {
+                    if let Some(p) = current.take() {
+                        let _ = p.set_state(gst::State::Null);
+                    }
+                }
+                UiRequest::OpenUrl { reply, .. } => {
+                    let _ = reply.send(false);
+                }
+                _ => {}
+            }
+        }
+    });
+    let settings = ReceiverSettings {
+        name: "Airway receiver test".into(),
+        width: 1280,
+        height: 960,
+        max_fps: 30,
+        latency_ms: 100,
+        pin: std::env::args().nth(2),
+        ask: false,
+    };
+    // AIRWAY_HARNESS_IFACE=lo keeps it beside a running Airway that's
+    // limited to another network.
+    if let Ok(i) = std::env::var("AIRWAY_HARNESS_IFACE") {
+        airway::net::set_chosen_iface(Some(i));
+    }
+    let (ev_tx, mut ev_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (prompt_tx, _prompt_rx) = tokio::sync::mpsc::unbounded_channel();
+    let _r = Receiver::start(settings, ev_tx, ui_tx, prompt_tx).await?;
+    println!("receiver ready");
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(secs);
+    loop {
+        tokio::select! {
+            _ = tokio::time::sleep_until(deadline) => break,
+            Some(ev) = ev_rx.recv() => match ev {
+                ReceiverEvent::ClientConnected { what } => println!("event: {what}"),
+                ReceiverEvent::ClientDisconnected => println!("event: client disconnected"),
+                ReceiverEvent::Error(e) => println!("event: error: {e}"),
+                ReceiverEvent::Media(_) => {}
+            },
+        }
+    }
+    let n = frames.load(Ordering::Relaxed);
+    println!("video frames received: {n}");
+    // AIRWAY_HARNESS_EXPECT_FRAMES=1: fail when no video got through.
+    if std::env::var("AIRWAY_HARNESS_EXPECT_FRAMES").is_ok() && n == 0 {
+        anyhow::bail!("no video frames reached the receiver's output");
+    }
+    Ok(())
+}

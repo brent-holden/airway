@@ -269,14 +269,25 @@ impl Receiver {
             shutdown: tokio::sync::watch::channel(false).0,
         });
 
-        let mut adv = mdns::Advertisement::start(&settings.name, &mac, &pk, RTSP_PORT, settings.pin.is_some()).await?;
+        // Without Avahi the receiver still works for anything that knows its
+        // address (and DLNA, which has its own discovery), so that's reported
+        // rather than refusing to start.
+        let adv = mdns::Advertisement::start(&settings.name, &mac, &pk, RTSP_PORT, settings.pin.is_some()).await;
         let ev = shared.events.clone();
         let adv_task = tokio::spawn(async move {
-            let msg = adv.failed().await;
+            let msg = match adv {
+                Ok(mut adv) => {
+                    let msg = adv.failed().await;
+                    log::error!("{msg}");
+                    let _ = ev.send(ReceiverEvent::Error(msg));
+                    // Keep `adv` (and the surviving child) alive until aborted.
+                    std::future::pending::<()>().await;
+                    return;
+                }
+                Err(e) => format!("iPads and iPhones can't see this computer: {e:#}"),
+            };
             log::error!("{msg}");
             let _ = ev.send(ReceiverEvent::Error(msg));
-            // Keep `adv` (and the surviving child) alive until we're aborted.
-            std::future::pending::<()>().await;
         });
 
         let sh = shared.clone();

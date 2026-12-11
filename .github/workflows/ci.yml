@@ -20,7 +20,8 @@ jobs:
           apt-get install -y -qq --no-install-recommends \
             build-essential pkg-config cargo rustc libssl-dev libgtk-4-dev libadwaita-1-dev \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
-            gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
+            gstreamer1.0-plugins-ugly gstreamer1.0-libav \
             rust-clippy dbus git ca-certificates >/dev/null
       - uses: actions/checkout@v4
       - name: Cache cargo
@@ -41,3 +42,16 @@ jobs:
         run: cargo run --locked --example dlna_test
       - name: Media controls (MPRIS) on a private session bus
         run: dbus-run-session -- cargo run --locked --example mpris_test
+      - name: AirPlay receiver end to end (fake iPad, then with a receiver PIN)
+        env:
+          AIRWAY_HARNESS_EXPECT_FRAMES: "1"
+        run: |
+          cargo build --locked --example receiver_harness --example fake_ipad
+          ./target/debug/examples/receiver_harness 20 & H=$!
+          sleep 4
+          ./target/debug/examples/fake_ipad 127.0.0.1 5
+          wait $H
+          ./target/debug/examples/receiver_harness 20 4321 & H=$!
+          sleep 4
+          ./target/debug/examples/fake_ipad 127.0.0.1 5 4321
+          wait $H
