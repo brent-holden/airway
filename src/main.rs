@@ -31,7 +31,8 @@ async fn print_speakers() -> Result<()> {
 }
 
 fn main() -> Result<()> {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    airway::logging::init();
+    airway::logging::set_detailed(Config::load().detailed_logging);
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rt = tokio::runtime::Runtime::new()?;
     // Started at login: stay in the tray until asked for the window.
@@ -233,6 +234,14 @@ fn main() -> Result<()> {
                             w.update(&v);
                         }
                         last_view = Some(*v);
+                    }
+                    UiRequest::OpenLog => {
+                        let file = gtk::gio::File::for_path(airway::logging::log_path());
+                        gtk::FileLauncher::new(Some(&file)).launch(None::<&gtk::Window>, None::<&gtk::gio::Cancellable>, |r| {
+                            if let Err(e) = r {
+                                log::warn!("opening the log: {e}");
+                            }
+                        });
                     }
                     UiRequest::Quit => break,
                 }

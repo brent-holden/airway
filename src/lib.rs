@@ -9,6 +9,7 @@ pub mod dlna;
 pub mod diagnose;
 pub mod help_window;
 pub mod icons;
+pub mod logging;
 pub mod net;
 pub mod raop_password;
 pub mod raop_probe;

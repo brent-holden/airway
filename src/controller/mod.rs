@@ -540,6 +540,15 @@ impl Controller {
                     }
                 }
             }
+            Command::ToggleDetailedLogging => {
+                self.cfg.detailed_logging = !self.cfg.detailed_logging;
+                self.view.detailed_logging = self.cfg.detailed_logging;
+                self.cfg.save();
+                airway::logging::set_detailed(self.cfg.detailed_logging);
+            }
+            Command::OpenLog => {
+                let _ = self.ui.send(UiRequest::OpenLog).await;
+            }
             Command::ToggleStartInTray => {
                 self.cfg.start_in_tray = !self.cfg.start_in_tray;
                 self.view.start_in_tray = self.cfg.start_in_tray;
@@ -697,6 +706,7 @@ pub(crate) async fn controller(
             receiver_ask: cfg.receiver_ask,
             keep_running: cfg.keep_running,
             start_in_tray: cfg.start_in_tray,
+            detailed_logging: cfg.detailed_logging,
             network: cfg.network.clone(),
             interfaces: airway::net::interfaces(),
             airplay2_speakers: cfg.airplay2_speakers,

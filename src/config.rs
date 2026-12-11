@@ -39,6 +39,8 @@ pub struct Config {
     /// (the Chromecast MP3 stream): for TVs whose sound goes to a Bluetooth
     /// speaker, which drops AirPlay 2 realtime audio.
     pub tv_player_audio: Vec<String>,
+    /// Settings → Detailed Logging (see `logging`).
+    pub detailed_logging: bool,
     /// Interface to receive and find devices on (None = all, with the
     /// default route's as the LAN).
     pub network: Option<String>,
@@ -74,6 +76,7 @@ impl Default for Config {
             start_in_tray: false,
             network: None,
             tv_player_audio: vec![],
+            detailed_logging: false,
             airplay2_speakers: false,
             firewall_verified: None,
         }

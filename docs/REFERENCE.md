@@ -25,7 +25,7 @@ A few advanced options exist only in `config.json`. Quit Airway before editing i
 
 `airway speakers` lists the AirPlay and Chromecast devices on the network.
 
-For detailed logs, quit Airway and run `RUST_LOG=airway=debug airway` in a terminal (Flatpak: `flatpak run --env=RUST_LOG=airway=debug io.github.brent_holden.Airway`).
+For detailed logs, turn on **Settings → Detailed Logging**: Airway logs its debug messages too, and copies everything to `~/.cache/airway/airway-debug.log` (Flatpak: `~/.var/app/io.github.brent_holden.Airway/cache/airway/airway-debug.log`), started fresh each time and capped at 50 MB. Setting `RUST_LOG` (e.g. `RUST_LOG=airway=debug`) takes precedence over the setting.
 
 ## Ports and firewall
 

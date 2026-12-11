@@ -410,6 +410,23 @@ impl AppWindow {
         net.add(&self.network_row(v));
         groups.push(net);
 
+        let trouble = adw::PreferencesGroup::builder().title("Troubleshooting").build();
+        let detailed = self.switch_row(
+            "Detailed Logging",
+            Some("Logs much more, and keeps a copy in a file to send when something goes wrong"),
+            v.detailed_logging,
+            Command::ToggleDetailedLogging,
+        );
+        trouble.add(&detailed);
+        let open = adw::ActionRow::builder()
+            .title("Log File")
+            .subtitle(glib::markup_escape_text(&crate::logging::log_path().display().to_string()).as_str())
+            .build();
+        let b = self.button("Open", Command::OpenLog);
+        b.set_sensitive(v.detailed_logging || crate::logging::log_path().exists());
+        open.add_suffix(&b);
+        trouble.add(&open);
+
         let start = adw::PreferencesGroup::builder().title("Startup").build();
         start.add(&self.switch_row("Start Airway at Login", None, v.autostart, Command::ToggleAutostart));
         start.add(&self.switch_row("Start in the Tray", Some("Don't open this window when Airway starts"), v.start_in_tray, Command::ToggleStartInTray));
@@ -420,6 +437,7 @@ impl AppWindow {
             Command::ToggleKeepRunning,
         ));
         groups.push(start);
+        groups.push(trouble);
 
         Self::replace_groups(&self.settings, &self.settings_groups, groups);
     }

@@ -33,6 +33,10 @@ pub enum Command {
     ToggleKeepRunning,
     /// "Start in the tray".
     ToggleStartInTray,
+    /// Settings → Detailed Logging.
+    ToggleDetailedLogging,
+    /// Open the detailed log file.
+    OpenLog,
     /// Play an Apple TV's audio through its video player (node).
     ToggleTvPlayerAudio(String),
     /// Interface to receive and find devices on (None = automatic).
@@ -73,6 +77,7 @@ pub struct View {
     pub receiver_ask: bool,
     pub keep_running: bool,
     pub start_in_tray: bool,
+    pub detailed_logging: bool,
     /// Apple TV nodes whose audio plays through their video player.
     pub tv_player_audio: std::collections::HashSet<String>,
     /// The chosen interface (None = automatic), and the ones to choose from.
@@ -208,6 +213,7 @@ impl View {
             || self.interfaces != o.interfaces
             || self.autostart != o.autostart
             || self.start_in_tray != o.start_in_tray
+            || self.detailed_logging != o.detailed_logging
             || self.keep_running != o.keep_running
             || self.tv_player_audio != o.tv_player_audio
             || self.paired_tvs() != o.paired_tvs()

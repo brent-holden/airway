@@ -125,7 +125,7 @@ Airway checks for common problems itself and lists them at the top of the window
 | An Apple TV says "too many attempts" | Wait a minute or two and try pairing again. |
 | Mirroring to another computer fails with a timeout | Its firewall blocks the receiver: on that computer, click **Fix firewall…** in Airway. |
 
-**Logs:** `journalctl --user -t airway -f`.
+**Logs:** `journalctl --user -t airway -f`. When something goes wrong, turn on **Settings → Detailed Logging**, try again, and **Open** the log file under it: it has much more detail, ready to send with a bug report. Turn it off afterwards.
 
 ## Uninstalling
 

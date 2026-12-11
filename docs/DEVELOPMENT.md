@@ -79,8 +79,10 @@ Video is rendered with `gtk4paintablesink` (GL when available) in a GTK4 window.
 ## Testing
 
 ```sh
-cargo test                                         # crypto, pairing, FairPlay shapes, H.264 framing
-cargo run --example fake_ipad -- 127.0.0.1 10      # end-to-end against a running Airway
+cargo test                                         # unit tests (crypto, pairing, protocols, routing, settings, window logic)
+cargo clippy --all-targets -- -D warnings          # lint, as CI runs it
+cargo run --example receiver_harness -- 30 &      # the receiver alone, headless (AIRWAY_HARNESS_IFACE=lo beside a running Airway)
+cargo run --example fake_ipad -- 127.0.0.1 10      # end-to-end against a running Airway (or the harness)
 cargo run --example fake_ipad -- 127.0.0.1 10 1234 # ... with a receiver PIN
 cargo run --example route_test -- <sinkA> <sinkB>  # audio routing using two local sinks
 cargo run --example cast_test -- "Living Room speaker" 15  # live Cast session to a named device
@@ -98,5 +100,7 @@ cargo run --example dlna_test                      # the DLNA renderer end to en
 cargo run --example app_window_shot -- out.png      # renders the Airway window with sample devices (mutter --headless keeps it off screen)
 cargo run --example mpris_test                     # the media-controls player (use dbus-run-session -- … for a private bus)
 ```
+
+**CI** (`.github/workflows/ci.yml`, Ubuntu 26.04 with its Rust 1.93) runs on every push: build, clippy with warnings as errors, the unit tests, `dlna_test`, `mpris_test` on a private session bus, and `fake_ipad` against `receiver_harness` with and without a receiver PIN. Releases are only built from commits CI passed.
 
 `fake_ipad` acts like an iPad: it runs the RTSP, pairing and FairPlay handshake, does SETUP, streams encrypted H.264 test video and AAC audio, and answers timing requests. Its one shortcut: there's no FairPlay *sender* outside Apple devices, so it derives the expected session key with the same FairPlay code instead of producing a genuine Apple `ekey`.
