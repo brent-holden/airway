@@ -312,7 +312,7 @@ pub struct Inputs {
 
 /// The interface and gateway of the default route.
 pub async fn lan() -> Option<(String, Option<IpAddr>)> {
-    crate::net::default_route()
+    crate::net::lan_iface()
 }
 
 fn list_ports(ports: &[(Proto, u16)]) -> String {
@@ -483,14 +483,20 @@ pub fn fix_command() -> String {
         if std::fs::read_to_string(&path).ok().as_deref() != Some(HELPER) {
             let _ = std::fs::write(&path, HELPER);
         }
-        format!("sudo bash '{}' enable", path.display())
+        format!("sudo bash '{}' enable{}", path.display(), iface_arg())
     } else {
         match firewall_helper() {
-            Some(p) if p.starts_with("/usr/bin") => "airway-firewall enable".into(),
-            Some(p) => format!("'{}' enable", p.display()),
-            None => "airway-firewall enable".into(),
+            Some(p) if p.starts_with("/usr/bin") => format!("airway-firewall enable{}", iface_arg()),
+            Some(p) => format!("'{}' enable{}", p.display(), iface_arg()),
+            None => format!("airway-firewall enable{}", iface_arg()),
         }
     }
+}
+
+/// " <iface>" when a network is chosen in Settings (the helper otherwise
+/// uses the default route's).
+fn iface_arg() -> String {
+    crate::net::chosen_iface().map(|i| format!(" {i}")).unwrap_or_default()
 }
 
 /// The firewall Airway is dealing with on this network.
@@ -590,7 +596,12 @@ pub fn firewall_helper() -> Option<std::path::PathBuf> {
 /// Runs the firewall helper with a graphical password prompt (pkexec).
 pub async fn fix_firewall() -> Result<String> {
     let helper = firewall_helper().ok_or_else(|| anyhow::anyhow!("airway-firewall helper not found"))?;
-    let out = Command::new("pkexec").arg(&helper).arg("enable").output().await?;
+    let mut cmd = Command::new("pkexec");
+    cmd.arg(&helper).arg("enable");
+    if let Some(i) = crate::net::chosen_iface() {
+        cmd.arg(i);
+    }
+    let out = cmd.output().await?;
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     match out.status.code() {
         Some(0) => Ok(text),

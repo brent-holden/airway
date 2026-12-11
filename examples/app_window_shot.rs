@@ -43,6 +43,12 @@ fn main() {
             receiver_ask: true,
             restore_audio: true,
             keep_running: true,
+            open_window_on_start: true,
+            network: Some("wlp0s20f3".into()),
+            interfaces: vec![
+                airway::net::NetIface { name: "wlp0s20f3".into(), kind: "Wi-Fi", addr: Some("192.168.0.12".parse().unwrap()) },
+                airway::net::NetIface { name: "tailscale0".into(), kind: "VPN", addr: Some("100.105.123.91".parse().unwrap()) },
+            ],
             ..Default::default()
         };
         v.cast_playing.insert("cast:abc".into());
@@ -55,7 +61,7 @@ fn main() {
         });
         w.update(&v);
         // Tall enough to show every section.
-        w.window().set_default_size(460, 1180);
+        w.window().set_default_size(460, 1320);
         w.present();
         let window = w.window().clone();
         let out = out.clone();

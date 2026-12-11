@@ -118,6 +118,140 @@ pub fn networks(iface: &str) -> (Option<String>, Vec<String>) {
     (v4, v6)
 }
 
+// ---------------------------------------------------------------- chosen network
+
+/// The interface the user picked for receiving and discovery (Settings →
+/// Network); None = every interface, with the default route's as "the" LAN.
+static CHOSEN: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
+pub fn chosen_iface() -> Option<String> {
+    CHOSEN.read().unwrap().clone()
+}
+
+pub fn set_chosen_iface(iface: Option<String>) {
+    *CHOSEN.write().unwrap() = iface;
+}
+
+/// The kernel's index for an interface (for Avahi), if it exists.
+pub fn if_index(name: &str) -> Option<i32> {
+    let c = std::ffi::CString::new(name).ok()?;
+    let i = unsafe { libc::if_nametoindex(c.as_ptr()) };
+    (i != 0).then_some(i as i32)
+}
+
+/// The gateway of a default route through `iface`, if it has one.
+pub fn gateway_of(iface: &str) -> Option<IpAddr> {
+    let table = std::fs::read_to_string("/proc/net/route").ok()?;
+    table.lines().skip(1).find_map(|line| {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        if f.len() < 8 || f[0] != iface || f[1] != "00000000" {
+            return None;
+        }
+        u32::from_str_radix(f[2], 16).ok().filter(|g| *g != 0).map(|g| IpAddr::V4(Ipv4Addr::from(u32::from_be(g))))
+    })
+}
+
+/// The local network Airway works on: the chosen interface, else the
+/// default route's. (interface, gateway)
+pub fn lan_iface() -> Option<(String, Option<IpAddr>)> {
+    match chosen_iface() {
+        Some(i) => Some((i.clone(), gateway_of(&i))),
+        None => default_route(),
+    }
+}
+
+/// Whether `ip` is on the chosen network (always true with none chosen):
+/// on one of its subnets, or routed through it.
+pub fn on_chosen(ip: IpAddr) -> bool {
+    let Some(iface) = chosen_iface() else { return true };
+    let ip = match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(ip),
+        v4 => v4,
+    };
+    let (v4, v6) = networks(&iface);
+    let in_net = v4.into_iter().chain(v6).any(|n| crate::diagnose::Net::parse(&n).is_some_and(|n| n.contains(ip)));
+    in_net || route_iface(ip).as_deref() == Some(iface.as_str())
+}
+
+/// A network interface the user can pick.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NetIface {
+    pub name: String,
+    /// "Wi-Fi", "Ethernet" or "VPN".
+    pub kind: &'static str,
+    pub addr: Option<Ipv4Addr>,
+}
+
+impl NetIface {
+    /// "Wi-Fi (wlp0s20f3, 192.168.0.12)".
+    pub fn describe(&self) -> String {
+        match self.addr {
+            Some(a) => format!("{} ({}, {a})", self.kind, self.name),
+            None => format!("{} ({})", self.kind, self.name),
+        }
+    }
+}
+
+/// Interfaces that are up and have an address (no loopback or container
+/// bridges), for Settings → Network.
+pub fn interfaces() -> Vec<NetIface> {
+    let mut out: Vec<NetIface> = vec![];
+    for a in addresses() {
+        if a.iface == "lo" || ["docker", "veth", "podman", "virbr", "br-"].iter().any(|p| a.iface.starts_with(p)) {
+            continue;
+        }
+        let v4 = match a.addr {
+            IpAddr::V4(v4) if !v4.is_link_local() => Some(v4),
+            _ => None,
+        };
+        if let Some(e) = out.iter_mut().find(|e| e.name == a.iface) {
+            if e.addr.is_none() {
+                e.addr = v4;
+            }
+            continue;
+        }
+        let sys = std::path::Path::new("/sys/class/net").join(&a.iface);
+        let kind = if sys.join("wireless").exists() || sys.join("phy80211").exists() {
+            "Wi-Fi"
+        } else if !a.lan_multicast || ["tun", "wg", "tailscale", "wt", "ppp", "vpn"].iter().any(|p| a.iface.starts_with(p)) {
+            "VPN"
+        } else {
+            "Ethernet"
+        };
+        out.push(NetIface { name: a.iface.clone(), kind, addr: v4 });
+    }
+    out.retain(|i| i.addr.is_some());
+    out
+}
+
+fn not_connected(e: std::io::Error, iface: &str) -> std::io::Error {
+    if e.raw_os_error() == Some(libc::ENODEV) {
+        std::io::Error::other(format!("the network chosen in Settings ({iface}) isn't connected"))
+    } else {
+        e
+    }
+}
+
+/// A TCP listener on every address, limited to the chosen interface.
+pub fn tcp_listener(port: u16) -> std::io::Result<tokio::net::TcpListener> {
+    let s = tokio::net::TcpSocket::new_v6()?;
+    s.set_reuseaddr(true)?;
+    if let Some(i) = chosen_iface() {
+        s.bind_device(Some(i.as_bytes())).map_err(|e| not_connected(e, &i))?;
+    }
+    s.bind(std::net::SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)))?;
+    s.listen(1024)
+}
+
+/// A UDP socket on every address, limited to the chosen interface.
+pub async fn udp_socket(port: u16) -> std::io::Result<tokio::net::UdpSocket> {
+    let s = tokio::net::UdpSocket::bind((Ipv6Addr::UNSPECIFIED, port)).await?;
+    if let Some(i) = chosen_iface() {
+        s.bind_device(Some(i.as_bytes())).map_err(|e| not_connected(e, &i))?;
+    }
+    Ok(s)
+}
+
 pub fn in_flatpak() -> bool {
     std::path::Path::new("/.flatpak-info").exists()
 }
@@ -125,6 +259,22 @@ pub fn in_flatpak() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn listens_on_the_chosen_interface_only() {
+        set_chosen_iface(Some("lo".into()));
+        let l = tcp_listener(0).unwrap();
+        let port = l.local_addr().unwrap().port();
+        assert!(tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_ok());
+        assert!(udp_socket(0).await.is_ok());
+        assert!(on_chosen("127.0.0.5".parse().unwrap()));
+        set_chosen_iface(Some("nosuchif0".into()));
+        let e = tcp_listener(0).unwrap_err().to_string();
+        assert!(e.contains("isn't connected"), "{e}");
+        set_chosen_iface(None);
+        assert!(on_chosen("8.8.8.8".parse().unwrap()));
+        assert!(interfaces().iter().all(|i| i.name != "lo"));
+    }
 
     #[test]
     fn finds_loopback() {

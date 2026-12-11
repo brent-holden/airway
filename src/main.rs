@@ -225,9 +225,17 @@ impl Controller {
 
     async fn refresh_devices(&mut self) {
         match audio_out::list(&self.cfg.receiver_name).await {
-            Ok(d) => self.view.devices = d,
+            // Only devices on the network chosen in Settings.
+            Ok(d) => self.view.devices = d.into_iter().filter(|d| d.ip.is_none_or(airway::net::on_chosen)).collect(),
             Err(e) => log::warn!("listing AirPlay speakers: {e:#}"),
         }
+        self.view.interfaces = airway::net::interfaces();
+    }
+
+    /// Chromecasts on the chosen network.
+    fn set_casts(&mut self, d: Vec<discovery::CastDevice>) {
+        let chosen = airway::net::chosen_iface();
+        self.view.casts = d.into_iter().filter(|c| chosen.is_none() || chosen.as_deref() == Some(c.iface.as_str()) || airway::net::on_chosen(c.addr)).collect();
     }
 
     async fn set_targets(&mut self, targets: Vec<String>) {
@@ -734,7 +742,7 @@ impl Controller {
                 audio_out::rediscover(self.view.devices.is_empty()).await;
                 self.refresh_devices().await;
                 if let Ok(c) = discovery::discover().await {
-                    self.view.casts = c;
+                    self.set_casts(c);
                 }
             }
             Command::Quit => return false,
@@ -754,6 +762,31 @@ impl Controller {
                         )
                         .await;
                     }
+                }
+            }
+            Command::ToggleOpenOnStart => {
+                self.cfg.open_window_on_start = !self.cfg.open_window_on_start;
+                self.view.open_window_on_start = self.cfg.open_window_on_start;
+                self.cfg.save();
+            }
+            Command::SetNetwork(iface) => {
+                if iface != self.cfg.network {
+                    log::info!("network for receiving and discovery: {}", iface.as_deref().unwrap_or("automatic"));
+                    self.cfg.network = iface.clone();
+                    self.cfg.save();
+                    airway::net::set_chosen_iface(iface.clone());
+                    self.view.network = iface;
+                    if self.receiver.is_some() {
+                        self.stop_receiver();
+                        self.start_receiver().await;
+                    }
+                    let _ = audio_out::ensure_discovery().await;
+                    audio_out::rediscover(false).await;
+                    self.refresh_devices().await;
+                    if let Ok(c) = discovery::discover().await {
+                        self.set_casts(c);
+                    }
+                    self.refresh_issues().await;
                 }
             }
             Command::ToggleKeepRunning => {
@@ -1400,8 +1433,13 @@ async fn controller(
     cmd_tx: mpsc::UnboundedSender<Command>,
     mut cmd_rx: mpsc::UnboundedReceiver<Command>,
     ui: async_channel::Sender<UiRequest>,
+    window_opened: bool,
 ) {
     let cfg = Config::load();
+    airway::net::set_chosen_iface(cfg.network.clone());
+    if let Some(i) = &cfg.network {
+        log::info!("receiving and finding devices on {i} only");
+    }
     let (events_tx, mut events_rx) = mpsc::unbounded_channel();
     let (prompts_tx, mut prompts_rx) = mpsc::unbounded_channel();
     let (cast_tx, mut cast_rx) = mpsc::unbounded_channel();
@@ -1416,6 +1454,9 @@ async fn controller(
             restore_audio: cfg.restore_audio,
             receiver_ask: cfg.receiver_ask,
             keep_running: cfg.keep_running,
+            open_window_on_start: cfg.open_window_on_start,
+            network: cfg.network.clone(),
+            interfaces: airway::net::interfaces(),
             airplay2_speakers: cfg.airplay2_speakers,
             receiver_pin_on: cfg.receiver_pin.is_some(),
             autostart: autostart_path().exists(),
@@ -1472,7 +1513,7 @@ async fn controller(
     }
     c.refresh_devices().await;
     match discovery::discover().await {
-        Ok(d) => c.view.casts = d,
+        Ok(d) => c.set_casts(d),
         Err(e) => log::warn!("Chromecast discovery unavailable: {e:#}"),
     }
     // Chromecast discovery is slow (a few seconds), so it runs in the background.
@@ -1518,8 +1559,13 @@ async fn controller(
     match (Tray { view: c.view.clone(), cmd: cmd_tx.clone() }).spawn().await {
         Ok(h) => c.tray = Some(h),
         Err(e) => {
-            log::warn!("no tray host available ({e}); using the Airway window. On GNOME, the \"AppIndicator and KStatusNotifierItem Support\" extension adds the tray icon.");
-            let _ = c.ui.send(UiRequest::ShowWindow).await;
+            log::info!("no tray host ({e}): Airway is reached from the app grid. On GNOME, the \"AppIndicator and KStatusNotifierItem Support\" extension adds the tray icon.");
+            // No icon and no window: say Airway is there.
+            if !window_opened {
+                if let Some(n) = &c.notifier {
+                    n.notify("Airway is running in the background", "Open it from the app grid.", &[], 0).await;
+                }
+            }
         }
     }
 
@@ -1547,7 +1593,7 @@ async fn controller(
             Some((id, key)) = note_rx.recv() => c.notification_action(id, &key).await,
             Some(p) = prompts_rx.recv() => c.ask_allow(p).await,
             Some(ev) = cast_rx.recv() => c.cast_event(ev).await,
-            Some(d) = casts_rx.recv() => c.view.casts = d,
+            Some(d) = casts_rx.recv() => c.set_casts(d),
             _ = mirror_tick.tick(), if c.mirror.is_some() => {
                 let failed = match c.mirror.as_mut() {
                     Some(m) => m.session.tick().await.err(),
@@ -1699,10 +1745,11 @@ fn main() -> Result<()> {
             let _ = show_tx.try_send(UiRequest::ShowWindow);
             return;
         }
+        let open = !background && Config::load().open_window_on_start;
         if let Some((a, b, c)) = ctl.borrow_mut().take() {
-            rt_handle.spawn(controller(a, b, c));
+            rt_handle.spawn(controller(a, b, c, open));
         }
-        if !background {
+        if open {
             let _ = show_tx.try_send(UiRequest::ShowWindow);
         }
         *hold.borrow_mut() = Some(app.hold());

@@ -53,6 +53,8 @@ Building, packaging, how Airway works inside, and how to test it. For using Airw
 | `audio.rs` | RTP audio with AES-CBC payloads (AAC-ELD while mirroring, ALAC or AAC for audio-only) |
 | `ntp.rs` | the timing requests iOS expects during a session |
 
+**Chosen network** (`net::chosen_iface`). With an interface picked in Settings, the receiver's sockets (AirPlay, DLNA, SSDP) are bound to it with `SO_BINDTODEVICE`, Avahi publishes and browses on its index only, devices not reached through it are hidden, and the firewall checks and helper use it instead of the default route's interface.
+
 **Window and tray** (`src/app_window.rs`, `src/tray.rs`). Airway is a single-instance GTK application: launching it again activates the running instance, which opens its window. Everything is in the window; the optional tray icon only shows status and opens the window (its menu is *Settings*, which opens the window, *About* and *Quit*). Closing the window hides it, and the controller quits unless *Keep running in the background* is on. The controller pushes its `View` to the tray and, when it changed, to the window, which rebuilds when anything but volumes changed and otherwise just moves the sliders. Per-speaker volume sets the PipeWire volume of the destination's sink (PipeWire passes it on to AirPlay speakers; an Apple TV's null sink applies it to the audio it streams) or sends Cast `SET_VOLUME` to a Chromecast. `--background` (used by start-at-login) skips opening the window; without a tray host the window always opens.
 
 Video is rendered with `gtk4paintablesink` (GL when available) in a GTK4 window.

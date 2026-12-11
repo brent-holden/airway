@@ -31,6 +31,7 @@ fn lan_addrs() -> Vec<Ipv4Addr> {
     let mut v: Vec<Ipv4Addr> = crate::net::addresses()
         .into_iter()
         .filter(|a| a.lan_multicast)
+        .filter(|a| crate::net::chosen_iface().is_none_or(|c| c == a.iface))
         .filter(|a| !["docker", "veth", "podman", "virbr", "br-"].iter().any(|p| a.iface.starts_with(p)))
         .filter_map(|a| match a.addr {
             IpAddr::V4(v4) if !v4.is_loopback() && !v4.is_link_local() => Some(v4),
@@ -126,6 +127,16 @@ fn parse(msg: &str) -> Option<(String, Vec<(String, String)>)> {
 impl Ssdp {
     pub fn start(uuid: &str, http_port: u16) -> Result<Self> {
         let std_sock = shared_socket()?;
+        if let Some(i) = crate::net::chosen_iface() {
+            let c = std::ffi::CString::new(i).unwrap_or_default();
+            let b = c.as_bytes_with_nul();
+            let r = unsafe {
+                libc::setsockopt(std_sock.as_raw_fd(), libc::SOL_SOCKET, libc::SO_BINDTODEVICE, b.as_ptr() as *const libc::c_void, b.len() as libc::socklen_t)
+            };
+            if r != 0 {
+                log::warn!("SSDP: can't limit to the chosen interface: {}", std::io::Error::last_os_error());
+            }
+        }
         std_sock.set_multicast_ttl_v4(2)?;
         let sock = Arc::new(UdpSocket::from_std(std_sock)?);
         let s = Self { sock, uuid: uuid.to_string(), http_port };

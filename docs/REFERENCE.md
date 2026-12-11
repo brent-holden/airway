@@ -50,7 +50,7 @@ The Flatpak can't change the host firewall from its sandbox. Its **❗ Fix firew
 - **`airway`** (receiver ports), allowed **only from your current LAN's IPv4 subnet and IPv6 prefixes**.
 - **`airway-speakers`** (everything else), allowed from private address ranges, because speakers often sit on another VLAN. Airway only serves its streams to the devices it's playing to.
 
-`airway-firewall status` shows the rules and `airway-firewall disable` removes them. Re-run `enable` if you move networks. On managed machines where the stock Fedora Workstation rule for ports 1025–65535 was removed, the iPad will *list* the receiver but can't connect until these ports are open.
+`airway-firewall enable IFACE` sets up the network on IFACE instead of the default route's; Airway passes the network chosen in its settings. `airway-firewall status` shows the rules and `airway-firewall disable` removes them. Re-run `enable` if you move networks. On managed machines where the stock Fedora Workstation rule for ports 1025–65535 was removed, the iPad will *list* the receiver but can't connect until these ports are open.
 
 ## Video codecs
 
