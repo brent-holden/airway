@@ -37,6 +37,9 @@
   </keywords>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.13.0" date="2026-12-11">
+      <description><p>A new, GNOME-style window with Devices and Settings pages.</p></description>
+    </release>
     <release version="0.12.2" date="2026-12-10">
       <description><p>Start in the tray: one setting decides whether the window opens when Airway starts, at login too.</p></description>
     </release>
