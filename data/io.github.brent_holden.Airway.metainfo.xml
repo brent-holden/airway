@@ -37,6 +37,9 @@
   </keywords>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.18.0" date="2026-12-11">
+      <description><p>Remembers each speaker's volume, reconnects speakers that drop out, and offers mirroring quality presets up to 4K.</p></description>
+    </release>
     <release version="0.17.0" date="2026-12-11">
       <description><p>Detailed logging for troubleshooting, steadier firewall warnings, and much more testing.</p></description>
     </release>
