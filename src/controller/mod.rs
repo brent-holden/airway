@@ -18,6 +18,7 @@ mod appletv;
 mod audio;
 mod issues;
 mod mirror;
+mod reconnect;
 
 pub(crate) struct Controller {
     /// When Airway started (discovery gets a little time before an empty
@@ -61,6 +62,8 @@ pub(crate) struct Controller {
     client_note: u32,
     /// The "firewall blocks Airway" notification (0: none showing).
     fw_note: u32,
+    /// Destinations that dropped out by themselves, being reconnected.
+    dropped: std::collections::HashMap<String, reconnect::Dropped>,
     /// Desktop audio also goes to the mirroring stream (while mirroring).
     mirror_audio: bool,
     /// Apple TVs playing the Chromecast stream in their video player:
@@ -180,6 +183,8 @@ impl Controller {
     async fn command(&mut self, c: Command) -> bool {
         match c {
             Command::ToggleTarget(node) => {
+                // The user decides now: no reconnecting behind their back.
+                self.forget_dropped(Some(&node));
                 // A retry clears the 🔴 from the last attempt.
                 self.view.failed.remove(&node);
                 let mut t = self.view.targets.clone();
@@ -302,7 +307,10 @@ impl Controller {
             Command::About => {
                 let _ = self.ui.send(UiRequest::ShowAbout).await;
             }
-            Command::StopSharing => self.set_targets(vec![]).await,
+            Command::StopSharing => {
+                self.forget_dropped(None);
+                self.set_targets(vec![]).await
+            }
             Command::ToggleReceiver => {
                 if self.receiver.is_some() {
                     self.stop_receiver();
@@ -540,6 +548,12 @@ impl Controller {
                     }
                 }
             }
+            Command::SetMirrorQuality(q) => {
+                self.cfg.mirror_quality = q;
+                self.view.mirror_quality = q;
+                self.cfg.save();
+                log::info!("mirroring quality: {q:?} (from the next time mirroring starts)");
+            }
             Command::ToggleDetailedLogging => {
                 self.cfg.detailed_logging = !self.cfg.detailed_logging;
                 self.view.detailed_logging = self.cfg.detailed_logging;
@@ -707,6 +721,7 @@ pub(crate) async fn controller(
             keep_running: cfg.keep_running,
             start_in_tray: cfg.start_in_tray,
             detailed_logging: cfg.detailed_logging,
+            mirror_quality: cfg.mirror_quality,
             network: cfg.network.clone(),
             interfaces: airway::net::interfaces(),
             airplay2_speakers: cfg.airplay2_speakers,
@@ -738,6 +753,7 @@ pub(crate) async fn controller(
         ap2_speakers: Default::default(),
         tv_streams: Default::default(),
         mirror_audio: false,
+        dropped: Default::default(),
         asking: Default::default(),
         ui_view: Default::default(),
         network: None,
@@ -874,7 +890,7 @@ pub(crate) async fn controller(
                     let t: Vec<String> = c.view.targets.iter().filter(|n| **n != node).cloned().collect();
                     c.stop_tv_stream(&node).await;
                     c.set_targets(t).await;
-                    c.view.audio_error = Some(format!("Audio stopped: {e:#}"));
+                    c.note_dropped(std::slice::from_ref(&node));
                 }
                 let mut ended = vec![];
                 if let Some(m) = c.mirror.as_mut() {
@@ -940,14 +956,17 @@ pub(crate) async fn controller(
                 if !ticks.is_multiple_of(30) && (ticks.is_multiple_of(6) || ticks == 3) {
                     c.refresh_issues().await; // every minute
                 }
-                // A receiver we were sending to vanished from the network.
-                let before = c.view.targets.len();
+                // A receiver we were sending to vanished from the network, or
+                // an Apple TV's session died (it went to sleep): reconnect.
                 let devices = c.view.devices.clone();
-                c.view.targets.retain(|t| t.starts_with("cast:") || devices.iter().any(|d| &d.node == t));
-                if c.view.targets.len() != before {
-                    let t = c.view.targets.clone();
+                let mut lost: Vec<String> = c.view.targets.iter().filter(|t| !t.starts_with("cast:") && !devices.iter().any(|d| &d.node == *t)).cloned().collect();
+                lost.extend(c.ap2.iter().filter(|(n, s)| !s.alive() && c.view.targets.contains(n)).map(|(n, _)| n.clone()));
+                if !lost.is_empty() {
+                    let t: Vec<String> = c.view.targets.iter().filter(|t| !lost.contains(t)).cloned().collect();
                     c.set_targets(t).await;
+                    c.note_dropped(&lost);
                 }
+                c.reconnect_due().await;
             }
             _ = tokio::signal::ctrl_c() => break,
             _ = sigterm.recv() => break,

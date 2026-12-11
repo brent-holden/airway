@@ -19,6 +19,7 @@ A few advanced options exist only in `config.json`. Quit Airway before editing i
 | key | meaning |
 |---|---|
 | `width`, `height`, `max_fps` | display size offered to iPads (default 1920×1080, 60 fps) |
+| `volumes` | each speaker's remembered volume, by device id (edit or delete entries to reset) |
 | `latency_ms` | jitter buffer for received video and audio (default 120) |
 
 ## Command line

@@ -45,8 +45,9 @@ impl Controller {
             // mirroring ends, unless others are picked meanwhile).
             let prev_targets = self.view.targets.clone();
             self.mirror_audio = true;
+            self.forget_dropped(None);
             self.set_targets(vec![]).await;
-            let cap = match capture::Mirror::start(Some(cast), false, iface.as_deref().unwrap_or("")).await {
+            let cap = match capture::Mirror::start_with(Some(cast), false, iface.as_deref().unwrap_or(""), self.cfg.mirror_quality).await {
                 Ok(c) => c,
                 Err(e) => {
                     self.restore_after_mirror(prev_targets).await;

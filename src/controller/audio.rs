@@ -5,6 +5,7 @@ use super::*;
 
 impl Controller {
     pub(super) async fn set_targets(&mut self, targets: Vec<String>) {
+        let before = self.view.targets.clone();
         if self.view.targets.is_empty() && !targets.is_empty() {
             // Remember where audio was going so we can put it back.
             if let Some(cur) = audio_out::default_sink().await
@@ -86,6 +87,30 @@ impl Controller {
         self.view.cast_playing.retain(|k| targets.contains(k));
         self.cfg.audio_targets = self.view.targets.clone();
         self.cfg.save();
+        // Speakers just added start at the volume they had last time.
+        for key in targets.iter().filter(|k| !before.contains(k)) {
+            if let Some(level) = self.volume_id(key).and_then(|id| self.cfg.volumes.get(&id).copied()) {
+                log::info!("restoring {key}'s volume to {:.0}%", level * 100.0);
+                self.set_volume(key, level).await;
+            }
+        }
+    }
+
+    /// A destination's identity for remembering its volume, stable across
+    /// IP address changes: the Cast id, or an AirPlay device's id (from
+    /// its advertised name), else its name.
+    pub(super) fn volume_id(&self, key: &str) -> Option<String> {
+        volume_id_for(key, self.view.devices.iter().find(|d| d.node == key))
+    }
+
+    /// Saves a destination's volume for next time.
+    fn remember_volume(&mut self, key: &str, level: f64) {
+        if let Some(id) = self.volume_id(key)
+            && self.cfg.volumes.get(&id) != Some(&level)
+        {
+            self.cfg.volumes.insert(id, level);
+            self.cfg.save();
+        }
     }
 
     pub(super) async fn cast_event(&mut self, e: CastEvent) {
@@ -95,6 +120,15 @@ impl Controller {
                 self.firewall_works().await;
                 let covered = self.cast_cover.get(&id).cloned().unwrap_or_else(|| vec![id.clone()]);
                 self.view.cast_playing.extend(covered.iter().map(|c| tray::cast_key(c)));
+                // Back after dropping out.
+                for c in &covered {
+                    let key = tray::cast_key(c);
+                    if self.dropped.remove(&key).is_some() {
+                        log::info!("reconnected {key}");
+                        self.view.audio_error = None;
+                    }
+                }
+                self.view.reconnecting.retain(|k| self.dropped.contains_key(k));
             }
             CastEvent::Ended { id, name, reason } => {
                 self.cast.ended(&id);
@@ -104,14 +138,30 @@ impl Controller {
                     let t: Vec<String> = self.view.targets.iter().filter(|k| !keys.contains(k)).cloned().collect();
                     self.set_targets(t).await;
                 }
-                if let Some(r) = reason {
-                    self.view.audio_error = Some(format!("{name}: {r}"));
+                match reason {
+                    // Lost rather than stopped by someone: reconnect.
+                    Some(r) if !reconnect::ended_on_purpose(&r) => {
+                        log::info!("{name}: {r}");
+                        self.view.audio_error = Some(format!("{name} dropped out ({r}); reconnecting…"));
+                        self.note_dropped(&keys);
+                    }
+                    Some(r) => {
+                        // Someone else chose: don't reconnect these.
+                        for k in &keys {
+                            self.forget_dropped(Some(k));
+                        }
+                        self.view.audio_error = Some(format!("{name}: {r}"));
+                    }
+                    None => {}
                 }
             }
             CastEvent::Volume { id, level } => {
+                // (Changed on the device too: remember what it reports.)
                 let covered = self.cast_cover.get(&id).cloned().unwrap_or_else(|| vec![id.clone()]);
                 for c in covered {
-                    self.view.volumes.insert(tray::cast_key(&c), level);
+                    let key = tray::cast_key(&c);
+                    self.view.volumes.insert(key.clone(), level);
+                    self.remember_volume(&key, level);
                 }
             }
         }
@@ -134,6 +184,7 @@ impl Controller {
     /// passes on to AirPlay speakers, and applies to an Apple TV's audio).
     pub(super) async fn set_volume(&mut self, key: &str, level: f64) {
         let level = level.clamp(0.0, 1.0);
+        self.remember_volume(key, level);
         if let Some(id) = key.strip_prefix("cast:") {
             // The session that covers this Chromecast (a group plays as one).
             let session = self.cast_cover.iter().find(|(_, m)| m.iter().any(|x| x == id)).map(|(s, _)| s.clone()).unwrap_or_else(|| id.to_string());
@@ -163,7 +214,8 @@ impl Controller {
     pub(super) async fn refresh_volumes(&mut self) {
         let targets = self.view.targets.clone();
         self.view.volumes.retain(|k, _| targets.contains(k));
-        for t in targets.iter().filter(|t| !t.starts_with("cast:") && !self.tv_streams.contains_key(*t)) {
+        let airplay: Vec<String> = targets.iter().filter(|t| !t.starts_with("cast:") && !self.tv_streams.contains_key(*t)).cloned().collect();
+        for t in &airplay {
             if let Some(s) = self.ap2.get(t) {
                 self.view.volumes.insert(t.clone(), s.volume());
                 continue;
@@ -172,6 +224,8 @@ impl Controller {
             if let Ok(out) = audio_out::pactl(&["get-sink-volume", &sink]).await
                 && let Some(v) = audio_out::parse_volume(&out) {
                 self.view.volumes.insert(t.clone(), v);
+                // (Volume keys change it too: remember that.)
+                self.remember_volume(t, v);
             }
         }
     }
@@ -368,6 +422,20 @@ impl Controller {
     }
 }
 
+/// How a destination's volume is remembered: Cast ids are stable; AirPlay
+/// devices by their id (the MAC in their advertised name), which survives
+/// an IP change (their PipeWire node name doesn't), else by name.
+pub(super) fn volume_id_for(key: &str, dev: Option<&audio_out::AirPlaySink>) -> Option<String> {
+    if key.starts_with("cast:") {
+        return Some(key.to_string());
+    }
+    let dev = dev?;
+    Some(match airplay_video::device_id(dev) {
+        Some(id) => format!("airplay:{}", id.to_ascii_lowercase()),
+        None => format!("airplay-name:{}", dev.label),
+    })
+}
+
 /// The sinks audio is routed to: each once, plus the mirroring stream's
 /// while mirroring (the TVs keep the sound alongside any speakers).
 pub(super) fn routing_sinks(mut sinks: Vec<String>, mirroring: bool) -> Vec<String> {
@@ -382,6 +450,28 @@ pub(super) fn routing_sinks(mut sinks: Vec<String>, mirroring: bool) -> Vec<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn volume_identity() {
+        assert_eq!(volume_id_for("cast:abc", None).as_deref(), Some("cast:abc"));
+        assert_eq!(volume_id_for("raop_sink.x", None), None);
+        let mut dev = audio_out::AirPlaySink {
+            node: "raop_sink.Kitchen.local.192.168.0.9.7000".into(),
+            label: "Kitchen".into(),
+            ip: None,
+            port: 7000,
+            model: "LG".into(),
+            args: None,
+        };
+        // No advertised id: remembered by name.
+        assert_eq!(volume_id_for(&dev.node, Some(&dev)).as_deref(), Some("airplay-name:Kitchen"));
+        // With one (the MAC before '@' in its RAOP name): by id, whatever
+        // its address or node name.
+        dev.args = Some(serde_json::json!({"raop.name": "A1B2C3D4E5F6@Kitchen"}));
+        assert_eq!(volume_id_for(&dev.node, Some(&dev)).as_deref(), Some("airplay:a1b2c3d4e5f6"));
+        dev.node = "raop_sink.Kitchen.local.192.168.0.77.7000".into();
+        assert_eq!(volume_id_for(&dev.node, Some(&dev)).as_deref(), Some("airplay:a1b2c3d4e5f6"));
+    }
 
     #[test]
     fn routing() {

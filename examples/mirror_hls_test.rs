@@ -1,11 +1,17 @@
 //! Local test of the mirroring stream: encodes a test pattern + the mirror
 //! sink's audio to live HLS, serves it, and checks it's playable.
-use airway::airplay_video::capture::{MIRROR_SINK, Mirror};
+//!   cargo run --example mirror_hls_test -- [lighter|standard|smoother|sharpest]
+use airway::airplay_video::capture::{MIRROR_SINK, Mirror, Quality};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let _ = airway::audio_out::pactl(&["load-module", "module-null-sink", &format!("sink_name={MIRROR_SINK}"), "rate=48000", "channels=2"]).await?;
-    let m = Mirror::start(None, true, "").await?;
+    let quality: Quality = match std::env::args().nth(1) {
+        Some(q) => serde_json::from_str(&format!("\"{q}\""))?,
+        None => Quality::default(),
+    };
+    println!("quality: {quality:?} {:?}", quality.params());
+    let m = Mirror::start_with(None, true, "", quality).await?;
     let t0 = std::time::Instant::now();
     m.wait_ready().await?;
     println!("playlist ready after {:.1}s", t0.elapsed().as_secs_f64());

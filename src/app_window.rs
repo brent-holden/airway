@@ -254,9 +254,11 @@ impl AppWindow {
             let kind = if key.starts_with("cast:") { "Chromecast" } else { "AirPlay" };
             let selected = v.targets.contains(&key);
             let busy = v.pending.contains(&key);
+            let reconnecting = !selected && v.reconnecting.contains(&key);
             let subtitle = match (busy, selected) {
                 (true, true) => "Stopping…".to_string(),
                 (true, false) => "Connecting…".to_string(),
+                _ if reconnecting => "Dropped out. Reconnecting…".to_string(),
                 _ => destination_subtitle(v, &key, kind),
             };
             let row = adw::ActionRow::builder().title(glib::markup_escape_text(&name).as_str()).subtitle(glib::markup_escape_text(&subtitle).as_str()).build();
@@ -267,7 +269,7 @@ impl AppWindow {
                 row.add_suffix(&self.volume_slider(&key, v.volumes.get(&key).copied().unwrap_or(1.0)));
             }
             match v.destination_light(&key) {
-                _ if busy => row.add_suffix(&adw::Spinner::new()),
+                _ if busy || reconnecting => row.add_suffix(&adw::Spinner::new()),
                 Light::Connecting => row.add_suffix(&adw::Spinner::new()),
                 Light::On => row.add_suffix(&gtk::Image::from_icon_name("object-select-symbolic")),
                 _ => {}
@@ -382,6 +384,7 @@ impl AppWindow {
         groups.push(recv);
 
         let play = adw::PreferencesGroup::builder().title("Playback").build();
+        play.add(&self.quality_row(v));
         play.add(&self.switch_row("Open Mirror Window Full Screen", None, v.fullscreen, Command::ToggleFullscreen));
         play.add(&self.switch_row("Remember Audio Destination", Some("Send audio to the same speakers next time"), v.restore_audio, Command::ToggleRestoreAudio));
         play.add(&self.switch_row(
@@ -440,6 +443,25 @@ impl AppWindow {
         groups.push(trouble);
 
         Self::replace_groups(&self.settings, &self.settings_groups, groups);
+    }
+
+    /// Screen-mirroring picture quality (used from the next mirroring).
+    fn quality_row(&self, v: &View) -> adw::ComboRow {
+        use crate::airplay_video::capture::Quality;
+        let labels: Vec<&str> = Quality::ALL.iter().map(|q| q.label()).collect();
+        let row = adw::ComboRow::builder()
+            .title("Mirroring Quality")
+            .subtitle("For mirroring to TVs; takes effect the next time mirroring starts")
+            .model(&gtk::StringList::new(&labels))
+            .build();
+        row.set_selected(Quality::ALL.iter().position(|q| *q == v.mirror_quality).unwrap_or(1) as u32);
+        let tx = self.cmd.clone();
+        row.connect_selected_notify(move |r| {
+            if let Some(q) = Quality::ALL.get(r.selected() as usize) {
+                let _ = tx.send(Command::SetMirrorQuality(*q));
+            }
+        });
+        row
     }
 
     /// Which interface the receiver listens and advertises on and devices
