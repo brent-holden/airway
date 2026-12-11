@@ -253,14 +253,48 @@ impl AppWindow {
         self.switch_row(&settings, "Open mirror window full screen", v.fullscreen, Command::ToggleFullscreen);
         self.switch_row(&settings, "Remember audio destination", v.restore_audio, Command::ToggleRestoreAudio);
         self.switch_row(&settings, "Low-latency AirPlay 2 to speakers (experimental)", v.airplay2_speakers, Command::ToggleAirPlay2);
+        self.switch_row(&settings, "Open the window when Airway starts", v.open_window_on_start, Command::ToggleOpenOnStart);
         self.switch_row(&settings, "Keep running in the background when the window is closed", v.keep_running, Command::ToggleKeepRunning);
         self.switch_row(&settings, "Start Airway at login", v.autostart, Command::ToggleAutostart);
+        settings.append(&self.network_row(v));
         self.content.append(&settings);
         let buttons = gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).column_spacing(8).row_spacing(8).margin_top(4).build();
         buttons.append(&self.button("Rename receiver…", Command::RenameReceiver));
         buttons.append(&self.button(if v.receiver_pin_on { "Receiver PIN: on…" } else { "Receiver PIN: off…" }, Command::ReceiverPin));
         buttons.append(&self.button("Forget allowed devices", Command::ForgetDevices));
         self.content.append(&buttons);
+    }
+
+    /// Settings → Network: which interface the receiver listens and
+    /// advertises on and devices are found on.
+    fn network_row(&self, v: &View) -> gtk::Box {
+        let mut names: Vec<Option<String>> = vec![None];
+        let mut labels = vec!["Automatic (all networks)".to_string()];
+        for i in &v.interfaces {
+            names.push(Some(i.name.clone()));
+            labels.push(i.describe());
+        }
+        // A chosen interface that's gone (unplugged) stays listed.
+        if let Some(n) = &v.network {
+            if !names.iter().any(|x| x.as_deref() == Some(n.as_str())) {
+                names.push(Some(n.clone()));
+                labels.push(format!("{n} (not connected)"));
+            }
+        }
+        let list = gtk::StringList::new(&labels.iter().map(String::as_str).collect::<Vec<_>>());
+        let dd = gtk::DropDown::builder().model(&list).valign(gtk::Align::Center).build();
+        let sel = names.iter().position(|n| *n == v.network).unwrap_or(0);
+        dd.set_selected(sel as u32);
+        let tx = self.cmd.clone();
+        dd.connect_selected_notify(move |d| {
+            if let Some(n) = names.get(d.selected() as usize) {
+                let _ = tx.send(Command::SetNetwork(n.clone()));
+            }
+        });
+        let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_top(8).margin_bottom(8).margin_start(10).margin_end(10).build();
+        b.append(&gtk::Label::builder().label("Network for receiving and finding devices").xalign(0.0).build());
+        b.append(&dd);
+        b
     }
 
     /// An audio destination: click to toggle; a volume slider under it

@@ -26,7 +26,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use xml::{AVT, CMS, Didl, RCS};
@@ -986,9 +986,8 @@ impl Renderer {
         events: mpsc::UnboundedSender<ReceiverEvent>,
         ui: async_channel::Sender<UiRequest>,
     ) -> Result<Self> {
-        let listener = TcpListener::bind(("::", HTTP_PORT))
-            .await
-            .with_context(|| format!("binding TCP {HTTP_PORT} (is another Airway running?)"))?;
+        let listener =
+            crate::net::tcp_listener(HTTP_PORT).with_context(|| format!("binding TCP {HTTP_PORT} (is another Airway running?)"))?;
         let uuid = device_uuid();
         let ssdp = Arc::new(ssdp::Ssdp::start(&uuid, HTTP_PORT)?);
         let (ended_tx, mut ended_rx) = mpsc::unbounded_channel();

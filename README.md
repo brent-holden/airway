@@ -53,7 +53,7 @@ Ubuntu's own codecs cover screen mirroring, so there's nothing else to add.
 Everything is in the Airway window.
 
 - **Closing the window** leaves Airway running in the background, still playing and receiving; open it again from the app grid. To quit, use **Quit** in the window's menu (☰). To have closing the window quit Airway instead, turn off **Settings → Keep running in the background when the window is closed**.
-- **Start Airway at login** starts it in the background without opening the window.
+- **Start Airway at login** starts it in the background without opening the window. To have it start that way from the app grid too, turn off **Settings → Open the window when Airway starts**; launching it again then opens the window.
 - **Tray icon** (optional): on GNOME with the *AppIndicator and KStatusNotifierItem Support* extension (`gnome-shell-extension-appindicator`), Airway also shows an icon in the top bar. It changes while audio or a screen is being sent; click it to open the window. Its menu has **Settings** (the window), **About** and **Quit**.
 
 | icon | meaning |
@@ -93,6 +93,8 @@ To mirror your phone's screen, use one of these. They record the screen and send
 
 - Android's own *Cast* button and screen mirroring use Google Cast, which only Google-certified devices can receive, so they won't list Airway. YouTube and Netflix also only cast that way.
 - Android apps can't enter a receiver PIN, so they always get the *Allow* question instead, even when a PIN is set.
+
+**Network.** Airway uses every network the computer is on, and treats the one with the default route as your home network. If that's the wrong one (for example a VPN, or a computer with both Wi-Fi and Ethernet), choose the right one in **Settings → Network for receiving and finding devices**. The receiver then listens and advertises only there, only devices reached through it are listed, and **Fix firewall…** sets up that network.
 
 **Media controls and notifications.** While something plays on the receiver, it shows in GNOME's media controls (the clock menu and the lock screen): pause and play for media from Android apps, stop for everything. A notification says when a device starts playing here, with a **Disconnect** button.
 

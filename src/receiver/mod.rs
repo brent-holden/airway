@@ -230,7 +230,7 @@ fn device_mac() -> [u8; 6] {
 
 async fn bind_udp(port: u16) -> Result<Arc<UdpSocket>> {
     Ok(Arc::new(
-        UdpSocket::bind(("::", port)).await.with_context(|| format!("binding UDP {port}"))?,
+        crate::net::udp_socket(port).await.with_context(|| format!("binding UDP {port}"))?,
     ))
 }
 
@@ -248,12 +248,9 @@ impl Receiver {
         let device_id = mac.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":");
         let pk = identity.public_hex();
 
-        let rtsp = TcpListener::bind(("::", RTSP_PORT))
-            .await
+        let rtsp = crate::net::tcp_listener(RTSP_PORT)
             .with_context(|| format!("binding TCP {RTSP_PORT} (is another AirPlay receiver running?)"))?;
-        let mirror_listener = TcpListener::bind(("::", MIRROR_PORT))
-            .await
-            .with_context(|| format!("binding TCP {MIRROR_PORT}"))?;
+        let mirror_listener = crate::net::tcp_listener(MIRROR_PORT).with_context(|| format!("binding TCP {MIRROR_PORT}"))?;
 
         let shared = Arc::new(Shared {
             txt_airplay: mdns::txt_wire(&mdns::airplay_txt(&device_id, &pk, settings.pin.is_some())),

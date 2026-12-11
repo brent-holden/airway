@@ -1,17 +1,23 @@
 #!/usr/bin/env bash
 # Opens/closes Airway's ports in firewalld or ufw, for the local network only.
 #
-#   airway-firewall enable    allow the receiver (AirPlay, DLNA) from this LAN's IPv4
+#   airway-firewall enable [IFACE]
+#                             allow the receiver (AirPlay, DLNA) from this LAN's IPv4
 #                             subnet + IPv6 prefixes, and replies from speakers
 #                             (Chromecast stream, AirPlay timing) from private
 #                             address ranges
 #   airway-firewall disable   remove all Airway rules
 #   airway-firewall status    show current Airway rules
 #
+# The LAN is the default route's interface, or IFACE (Airway passes the
+# network chosen in its settings).
 # Uses firewalld when it's running (Fedora), otherwise ufw (Ubuntu, Debian).
-# Re-run "enable" after moving to a different network. Airway's tray menu
-# runs this via pkexec when you click "Fix firewall".
+# Re-run "enable" after moving to a different network. Airway runs this
+# via pkexec when you click "Fix firewall".
 set -euo pipefail
+if [ -n "${2:-}" ] && ! [[ "$2" =~ ^[A-Za-z0-9._-]{1,15}$ ]]; then
+    echo "not an interface name: $2" >&2; exit 2
+fi
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
 
 SUDO=""
@@ -111,7 +117,7 @@ zone_of() {
 
 enable() {
     local dev zone net4 nets6
-    dev=$(lan_dev)
+    dev=${1:-$(lan_dev)}
     [ -n "$dev" ] || { echo "no default route; connect to your network first" >&2; exit 1; }
     net4=$(lan4 "$dev")
     nets6=$(lan6 "$dev" | tr '\n' ' ')
@@ -160,7 +166,7 @@ ufw_remove() {
 
 ufw_enable() {
     local dev net4 nets6 n
-    dev=$(lan_dev)
+    dev=${1:-$(lan_dev)}
     [ -n "$dev" ] || { echo "no default route; connect to your network first" >&2; exit 1; }
     net4=$(lan4 "$dev")
     nets6=$(lan6 "$dev" | tr '\n' ' ')
@@ -204,15 +210,15 @@ status() {
 
 if [ "$BACKEND" = ufw ]; then
     case "${1:-}" in
-        enable) ufw_enable; exit ;;
+        enable) ufw_enable "${2:-}"; exit ;;
         disable) ufw_disable; exit ;;
         status) ufw_status; exit ;;
     esac
 fi
 
 case "${1:-}" in
-    enable) enable ;;
+    enable) enable "${2:-}" ;;
     disable) disable ;;
     status) status ;;
-    *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+    *) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

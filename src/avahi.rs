@@ -14,6 +14,11 @@ const DEST: &str = "org.freedesktop.Avahi";
 const IF_UNSPEC: i32 = -1;
 const PROTO_UNSPEC: i32 = -1;
 
+/// Publish and browse on the chosen interface only (Settings → Network).
+fn chosen_index() -> i32 {
+    crate::net::chosen_iface().and_then(|i| crate::net::if_index(&i)).unwrap_or(IF_UNSPEC)
+}
+
 async fn server(conn: &Connection) -> Result<Proxy<'static>> {
     Ok(Proxy::new(conn, DEST, "/", "org.freedesktop.Avahi.Server").await?)
 }
@@ -33,7 +38,7 @@ pub async fn publish(services: &[(&str, &str, u16, Vec<(String, String)>)]) -> R
     let g = Proxy::new(&conn, DEST, group.clone(), "org.freedesktop.Avahi.EntryGroup").await?;
     for (name, kind, port, txt) in services {
         let txt: Vec<Vec<u8>> = txt.iter().map(|(k, v)| format!("{k}={v}").into_bytes()).collect();
-        g.call::<_, _, ()>("AddService", &(IF_UNSPEC, PROTO_UNSPEC, 0u32, *name, *kind, "", "", *port, txt))
+        g.call::<_, _, ()>("AddService", &(chosen_index(), PROTO_UNSPEC, 0u32, *name, *kind, "", "", *port, txt))
             .await
             .with_context(|| format!("publishing {kind} \"{name}\""))?;
     }
@@ -103,7 +108,7 @@ pub async fn browse(kind: &str, timeout: Duration) -> Result<Vec<Resolved>> {
         .build();
     let mut stream = MessageStream::for_match_rule(rule, &conn, Some(256)).await?;
     let browser: OwnedObjectPath = srv
-        .call("ServiceBrowserNew", &(IF_UNSPEC, PROTO_UNSPEC, kind, "", 0u32))
+        .call("ServiceBrowserNew", &(chosen_index(), PROTO_UNSPEC, kind, "", 0u32))
         .await
         .context("Avahi isn't running (avahi-daemon)")?;
 

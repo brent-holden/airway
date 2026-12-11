@@ -32,6 +32,12 @@ pub struct Config {
     pub keep_running: bool,
     /// The "still running in the background" notice was shown once.
     pub told_background: bool,
+    /// Open the window when Airway starts (not at login: that always
+    /// starts in the background).
+    pub open_window_on_start: bool,
+    /// Interface to receive and find devices on (None = all, with the
+    /// default route's as the LAN).
+    pub network: Option<String>,
     /// Stream to every AirPlay speaker with AirPlay 2 (lower delay;
     /// experimental), not just those that refuse the older AirPlay.
     pub airplay2_speakers: bool,
@@ -61,6 +67,8 @@ impl Default for Config {
             receiver_ask: true,
             keep_running: true,
             told_background: false,
+            open_window_on_start: true,
+            network: None,
             airplay2_speakers: false,
             firewall_verified: None,
         }
