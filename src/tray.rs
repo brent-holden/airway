@@ -261,7 +261,8 @@ impl ksni::Tray for Tray {
     /// Everything is in the window; the menu just opens it.
     fn menu(&self) -> Vec<MenuItem<Self>> {
         vec![
-            action("Open Airway", "window-new-symbolic", Command::ShowWindow),
+            action("Settings", "preferences-system-symbolic", Command::ShowWindow),
+            action("About", "help-about-symbolic", Command::About),
             action("Quit", "application-exit-symbolic", Command::Quit),
         ]
     }
