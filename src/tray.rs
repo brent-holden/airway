@@ -30,8 +30,8 @@ pub enum Command {
     WindowClosed,
     /// "Keep running in the background when the window is closed".
     ToggleKeepRunning,
-    /// "Open the window when Airway starts".
-    ToggleOpenOnStart,
+    /// "Start in the tray".
+    ToggleStartInTray,
     /// Interface to receive and find devices on (None = automatic).
     SetNetwork(Option<String>),
     RenameReceiver,
@@ -68,7 +68,7 @@ pub struct View {
     pub restore_audio: bool,
     pub receiver_ask: bool,
     pub keep_running: bool,
-    pub open_window_on_start: bool,
+    pub start_in_tray: bool,
     /// The chosen interface (None = automatic), and the ones to choose from.
     pub network: Option<String>,
     pub interfaces: Vec<crate::net::NetIface>,

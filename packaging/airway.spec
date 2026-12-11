@@ -1,7 +1,7 @@
 %global app_id io.github.brent_holden.Airway
 
 Name:           airway
-Version:        0.12.1
+Version:        0.12.2
 Release:        1%{?dist}
 # GitHub releases group each major.minor: 0.7.0, 0.7.1… are all in "v0.7".
 %global minor_ver %(echo %{version} | cut -d. -f1,2)
@@ -142,6 +142,10 @@ fi
 %{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %changelog
+* Thu Dec 10 2026 Brent Holden - 0.12.2-1
+- Settings → Start in the tray (off by default) decides whether the window
+  opens on every start, including at login; old login entries are fixed
+
 * Thu Dec 10 2026 Brent Holden - 0.12.1-1
 - No more "AirPlay speakers routed through <interface>" warning; the
   network is chosen in Settings

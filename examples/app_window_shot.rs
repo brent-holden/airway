@@ -43,7 +43,7 @@ fn main() {
             receiver_ask: true,
             restore_audio: true,
             keep_running: true,
-            open_window_on_start: true,
+            start_in_tray: false,
             network: Some("wlp0s20f3".into()),
             interfaces: vec![
                 airway::net::NetIface { name: "wlp0s20f3".into(), kind: "Wi-Fi", addr: Some("192.168.0.12".parse().unwrap()) },

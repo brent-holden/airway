@@ -27,7 +27,7 @@ Each release also has a single-file bundle (`airway-X.Y.Z.flatpak`) on the [rele
 
 ```sh
 sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
-sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.12/airway-0.12.1-1.fc45.x86_64.rpm
+sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.12/airway-0.12.2-1.fc45.x86_64.rpm
 ```
 
 The first line enables [RPM Fusion](https://rpmfusion.org/Configuration), which screen mirroring needs for its video codecs. Audio works without it.
@@ -37,8 +37,8 @@ The first line enables [RPM Fusion](https://rpmfusion.org/Configuration), which 
 For Ubuntu 26.04 LTS and 26.10:
 
 ```sh
-wget https://github.com/brent-holden/airway/releases/download/v0.12/airway_0.12.1-1ubuntu26.04_amd64.deb
-sudo apt install ./airway_0.12.1-1ubuntu26.04_amd64.deb
+wget https://github.com/brent-holden/airway/releases/download/v0.12/airway_0.12.2-1ubuntu26.04_amd64.deb
+sudo apt install ./airway_0.12.2-1ubuntu26.04_amd64.deb
 ```
 
 Ubuntu's own codecs cover screen mirroring, so there's nothing else to add.
@@ -53,7 +53,7 @@ Ubuntu's own codecs cover screen mirroring, so there's nothing else to add.
 Everything is in the Airway window.
 
 - **Closing the window** leaves Airway running in the background, still playing and receiving; open it again from the app grid. To quit, use **Quit** in the window's menu (☰). To have closing the window quit Airway instead, turn off **Settings → Keep running in the background when the window is closed**.
-- **Start Airway at login** starts it in the background without opening the window. To have it start that way from the app grid too, turn off **Settings → Open the window when Airway starts**; launching it again then opens the window.
+- **Starting.** Airway opens this window when it starts. Turn on **Settings → Start in the tray** to have it start without the window instead, including at login with **Start Airway at login**; click the tray icon or launch Airway again to open the window.
 - **Tray icon** (optional): on GNOME with the *AppIndicator and KStatusNotifierItem Support* extension (`gnome-shell-extension-appindicator`), Airway also shows an icon in the top bar. It changes while audio or a screen is being sent; click it to open the window. Its menu has **Settings** (the window), **About** and **Quit**.
 
 | icon | meaning |

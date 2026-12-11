@@ -50,7 +50,32 @@ fn migrate_autostart() {
         if let Err(e) = set_autostart(true) {
             log::warn!("updating the start-at-login entry: {e:#}");
         }
+        return;
     }
+    // 0.10-0.12 wrote "--background", which would override the "Start in
+    // the tray" setting at login; drop it (keeping whatever program it runs).
+    if let Ok(entry) = std::fs::read_to_string(autostart_path()) {
+        if let Some(fixed) = without_background_flag(&entry) {
+            let _ = std::fs::write(autostart_path(), fixed);
+            log::info!("start-at-login now follows the \"Start in the tray\" setting");
+        }
+    }
+}
+
+/// The entry with " --background" removed from its Exec line, if it had it.
+fn without_background_flag(entry: &str) -> Option<String> {
+    let mut changed = false;
+    let out: Vec<String> = entry
+        .lines()
+        .map(|l| match l.strip_prefix("Exec=").and_then(|e| e.strip_suffix(" --background")) {
+            Some(exec) => {
+                changed = true;
+                format!("Exec={exec}")
+            }
+            None => l.to_string(),
+        })
+        .collect();
+    changed.then(|| out.join("\n") + "\n")
 }
 
 /// True if a start-at-login entry launches a program that no longer exists:
@@ -81,6 +106,16 @@ fn flatpak_installed(id: &str) -> bool {
 mod autostart_tests {
     use super::entry_launches_missing as missing;
     use std::path::Path;
+
+    #[test]
+    fn drops_the_old_background_flag() {
+        let old = "[Desktop Entry]\nExec=flatpak run io.github.brent_holden.Airway --background\nIcon=x\n";
+        assert_eq!(
+            super::without_background_flag(old).as_deref(),
+            Some("[Desktop Entry]\nExec=flatpak run io.github.brent_holden.Airway\nIcon=x\n")
+        );
+        assert_eq!(super::without_background_flag("[Desktop Entry]\nExec=/usr/bin/airway\n"), None);
+    }
 
     #[test]
     fn stale_only_when_program_missing() {
@@ -114,7 +149,7 @@ fn set_autostart(on: bool) -> Result<()> {
             &p,
             format!(
                 "[Desktop Entry]\nType=Application\nName=Airway\nComment=AirPlay sender and receiver\n\
-                 Exec={exec} --background\nIcon={APP_ID}\nX-GNOME-Autostart-enabled=true\n"
+                 Exec={exec}\nIcon={APP_ID}\nX-GNOME-Autostart-enabled=true\n"
             ),
         )?;
     } else if p.exists() {
@@ -764,9 +799,9 @@ impl Controller {
                     }
                 }
             }
-            Command::ToggleOpenOnStart => {
-                self.cfg.open_window_on_start = !self.cfg.open_window_on_start;
-                self.view.open_window_on_start = self.cfg.open_window_on_start;
+            Command::ToggleStartInTray => {
+                self.cfg.start_in_tray = !self.cfg.start_in_tray;
+                self.view.start_in_tray = self.cfg.start_in_tray;
                 self.cfg.save();
             }
             Command::SetNetwork(iface) => {
@@ -1451,7 +1486,7 @@ async fn controller(
             restore_audio: cfg.restore_audio,
             receiver_ask: cfg.receiver_ask,
             keep_running: cfg.keep_running,
-            open_window_on_start: cfg.open_window_on_start,
+            start_in_tray: cfg.start_in_tray,
             network: cfg.network.clone(),
             interfaces: airway::net::interfaces(),
             airplay2_speakers: cfg.airplay2_speakers,
@@ -1712,7 +1747,7 @@ fn main() -> Result<()> {
         Some(_) => {
             println!(
                 "Usage: airway            run Airway (or open its window if it's running)\n       \
-                 airway --background   run without opening the window\n       \
+                 airway --background   start in the tray, whatever the setting\n       \
                  airway speakers   list AirPlay and Chromecast speakers\n\n\
                  Config: {}",
                 config::config_dir().join("config.json").display()
@@ -1742,7 +1777,7 @@ fn main() -> Result<()> {
             let _ = show_tx.try_send(UiRequest::ShowWindow);
             return;
         }
-        let open = !background && Config::load().open_window_on_start;
+        let open = !background && !Config::load().start_in_tray;
         if let Some((a, b, c)) = ctl.borrow_mut().take() {
             rt_handle.spawn(controller(a, b, c, open));
         }

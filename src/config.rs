@@ -32,9 +32,9 @@ pub struct Config {
     pub keep_running: bool,
     /// The "still running in the background" notice was shown once.
     pub told_background: bool,
-    /// Open the window when Airway starts (not at login: that always
-    /// starts in the background).
-    pub open_window_on_start: bool,
+    /// Start in the tray, without opening the window (every start,
+    /// including at login).
+    pub start_in_tray: bool,
     /// Interface to receive and find devices on (None = all, with the
     /// default route's as the LAN).
     pub network: Option<String>,
@@ -67,7 +67,7 @@ impl Default for Config {
             receiver_ask: true,
             keep_running: true,
             told_background: false,
-            open_window_on_start: true,
+            start_in_tray: false,
             network: None,
             airplay2_speakers: false,
             firewall_verified: None,

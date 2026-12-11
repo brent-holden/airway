@@ -253,7 +253,7 @@ impl AppWindow {
         self.switch_row(&settings, "Open mirror window full screen", v.fullscreen, Command::ToggleFullscreen);
         self.switch_row(&settings, "Remember audio destination", v.restore_audio, Command::ToggleRestoreAudio);
         self.switch_row(&settings, "Low-latency AirPlay 2 to speakers (experimental)", v.airplay2_speakers, Command::ToggleAirPlay2);
-        self.switch_row(&settings, "Open the window when Airway starts", v.open_window_on_start, Command::ToggleOpenOnStart);
+        self.switch_row(&settings, "Start in the tray (don't open this window)", v.start_in_tray, Command::ToggleStartInTray);
         self.switch_row(&settings, "Keep running in the background when the window is closed", v.keep_running, Command::ToggleKeepRunning);
         self.switch_row(&settings, "Start Airway at login", v.autostart, Command::ToggleAutostart);
         settings.append(&self.network_row(v));
