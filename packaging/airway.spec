@@ -1,7 +1,7 @@
 %global app_id io.github.brent_holden.Airway
 
 Name:           airway
-Version:        0.15.0
+Version:        0.15.1
 Release:        1%{?dist}
 # GitHub releases group each major.minor: 0.7.0, 0.7.1… are all in "v0.7".
 %global minor_ver %(echo %{version} | cut -d. -f1,2)
@@ -143,6 +143,9 @@ fi
 %{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %changelog
+* Fri Dec 11 2026 Brent Holden - 0.15.1-1
+- Refresh Devices moves from the window's menu to the tray menu
+
 * Fri Dec 11 2026 Brent Holden - 0.15.0-1
 - Tray menu: Devices and Settings open the window on that page
 - About is libadwaita's dialog (no resizing on Credits)

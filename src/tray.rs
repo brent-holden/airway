@@ -272,6 +272,7 @@ impl ksni::Tray for Tray {
         vec![
             action("Devices", "audio-speakers-symbolic", Command::ShowWindow(Some("devices"))),
             action("Settings", "preferences-system-symbolic", Command::ShowWindow(Some("settings"))),
+            action("Refresh Devices", "view-refresh-symbolic", Command::Refresh),
             action("About", "help-about-symbolic", Command::About),
             action("Quit", "application-exit-symbolic", Command::Quit),
         ]

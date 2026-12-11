@@ -27,7 +27,7 @@ Each release also has a single-file bundle (`airway-X.Y.Z.flatpak`) on the [rele
 
 ```sh
 sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
-sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.15/airway-0.15.0-1.fc45.x86_64.rpm
+sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.15/airway-0.15.1-1.fc45.x86_64.rpm
 ```
 
 The first line enables [RPM Fusion](https://rpmfusion.org/Configuration), which screen mirroring needs for its video codecs. Audio works without it.
@@ -37,8 +37,8 @@ The first line enables [RPM Fusion](https://rpmfusion.org/Configuration), which 
 For Ubuntu 26.04 LTS and 26.10:
 
 ```sh
-wget https://github.com/brent-holden/airway/releases/download/v0.15/airway_0.15.0-1ubuntu26.04_amd64.deb
-sudo apt install ./airway_0.15.0-1ubuntu26.04_amd64.deb
+wget https://github.com/brent-holden/airway/releases/download/v0.15/airway_0.15.1-1ubuntu26.04_amd64.deb
+sudo apt install ./airway_0.15.1-1ubuntu26.04_amd64.deb
 ```
 
 Ubuntu's own codecs cover screen mirroring, so there's nothing else to add.
@@ -54,7 +54,7 @@ Everything is in the Airway window: the **Devices** page has your speakers, scre
 
 - **Closing the window** leaves Airway running in the background, still playing and receiving; open it again from the app grid. To quit, use **Quit** in the window's menu (☰). To have closing the window quit Airway instead, turn off **Settings → Keep Running When Closed**.
 - **Starting.** Airway opens this window when it starts. Turn on **Settings → Start in the Tray** to have it start without the window instead, including at login with **Start Airway at Login**; click the tray icon or launch Airway again to open the window.
-- **Tray icon** (optional): on GNOME with the *AppIndicator and KStatusNotifierItem Support* extension (`gnome-shell-extension-appindicator`), Airway also shows an icon in the top bar. It changes while audio or a screen is being sent; click it to open the window. Its menu has **Devices** and **Settings** (which open the window on that page), **About** and **Quit**.
+- **Tray icon** (optional): on GNOME with the *AppIndicator and KStatusNotifierItem Support* extension (`gnome-shell-extension-appindicator`), Airway also shows an icon in the top bar. It changes while audio or a screen is being sent; click it to open the window. Its menu has **Devices** and **Settings** (which open the window on that page), **Refresh Devices**, **About** and **Quit**.
 
 | icon | meaning |
 |---|---|
@@ -98,7 +98,7 @@ To mirror your phone's screen, use one of these. They record the screen and send
 
 **Media controls and notifications.** While something plays on the receiver, it shows in GNOME's media controls (the clock menu and the lock screen): pause and play for media from Android apps, stop for everything. A notification says when a device starts playing here, with a **Disconnect** button.
 
-**Settings** also let you rename the receiver, remember where audio was playing, and start Airway at login. The device list refreshes itself every 30 seconds; **Refresh Devices** in the window's menu does it straight away.
+**Settings** also let you rename the receiver, remember where audio was playing, and start Airway at login. The device list refreshes itself every 30 seconds; **Refresh Devices** in the tray menu does it straight away.
 
 ### Apple TVs
 

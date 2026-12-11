@@ -87,11 +87,10 @@ impl AppWindow {
         let switcher = adw::ViewSwitcher::builder().stack(&stack).policy(adw::ViewSwitcherPolicy::Wide).build();
         header.set_title_widget(Some(&switcher));
         let menu = gtk::gio::Menu::new();
-        menu.append(Some("Refresh Devices"), Some("win.refresh"));
         menu.append(Some("About Airway"), Some("win.about"));
         menu.append(Some("Quit"), Some("win.quit"));
         header.pack_end(&gtk::MenuButton::builder().icon_name("open-menu-symbolic").menu_model(&menu).tooltip_text("Main Menu").build());
-        for (name, c) in [("refresh", Command::Refresh), ("about", Command::About), ("quit", Command::Quit)] {
+        for (name, c) in [("about", Command::About), ("quit", Command::Quit)] {
             let a = gtk::gio::SimpleAction::new(name, None);
             let tx = cmd.clone();
             a.connect_activate(move |_, _| {
