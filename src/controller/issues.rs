@@ -57,7 +57,7 @@ impl Controller {
                 } else {
                     format!("{what}.")
                 };
-                self.fw_note = n.notify("The firewall blocks Airway", &body, &[("fix-firewall", "Fix firewall…")], 0).await;
+                self.fw_note = n.notify("The firewall blocks Airway", &body, &[("fix-firewall", "Fix Firewall…")], 0).await;
             }
         } else if !hard_blocked && self.fw_note != 0
             && let Some(n) = &self.notifier {

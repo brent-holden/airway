@@ -46,7 +46,7 @@ Ubuntu's own codecs cover screen mirroring, so there's nothing else to add.
 ### First run
 
 1. Launch **Airway** from the app grid. Its window opens.
-2. If the top of the window shows 🛑 or ⚠️ warnings about the firewall, click **Fix firewall…**. The RPM fixes it after asking for your password; the Flatpak shows a command to paste into a terminal.
+2. If a bar across the top of the window says the firewall blocks something, click **Fix Firewall…** in it. The RPM fixes it after asking for your password; the Flatpak shows a command to paste into a terminal.
 
 ## Using Airway
 
@@ -56,17 +56,20 @@ Everything is in the Airway window: the **Devices** page has your speakers, scre
 - **Starting.** Airway opens this window when it starts. Turn on **Settings → Start in the Tray** to have it start without the window instead, including at login with **Start Airway at Login**; click the tray icon or launch Airway again to open the window.
 - **Tray icon** (optional): on GNOME with the *AppIndicator and KStatusNotifierItem Support* extension (`gnome-shell-extension-appindicator`), Airway also shows an icon in the top bar. It changes while audio or a screen is being sent; click it to open the window. Its menu has **Devices** and **Settings** (which open the window on that page), **Refresh Devices**, **About** and **Quit**.
 
-| icon | meaning |
-|---|---|
-| 🟢 | working (for the receiver: listening) |
-| 🟡 | connecting |
-| 🔴 | the last attempt failed; the window says why, and clicking tries again |
-| 🔢 | an Apple TV to pair: click it and type the code the TV shows |
-| 🔒 | needs a password: click it to enter it |
-| 🛑 | the firewall blocks something: click **Fix firewall…** |
-| ⚠️ | something else needs attention: see **Show details…** |
+Under each device, the window says what it's doing:
 
-**Send audio to.** Click one or more speakers to play your desktop audio there, and **This Computer** to bring it back. Each speaker you're sending to has its own volume slider; your keyboard's volume keys change the volume of everything you're sending to. Chromecasts play in sync with each other, and so do Apple TVs; AirPlay and Chromecast together can't be synced. An Apple TV's slider sets the TV's own volume, the one its remote changes. Expect about 2 s of delay to AirPlay and 3–5 s to Chromecast, so it suits music better than video. **Settings → Low-Latency AirPlay 2 to Speakers** (experimental) streams to AirPlay speakers the way Airway streams to Apple TVs, with much less delay; a speaker that can't do it is sent audio the usual way.
+| it says | meaning |
+|---|---|
+| *Playing* (with a ✓) or *Mirroring* | working |
+| *Connecting…* or *Starting…* (with a spinner) | on its way; the row ignores clicks until it's done |
+| *Didn't work. Click to try again* | the last attempt failed; the reason is shown under the list |
+| *Click to pair: type the code the TV shows* | an Apple TV to pair (see [Apple TVs](#apple-tvs)) |
+| *Click to enter its password* | it needs its AirPlay password |
+| *Refused: …* | the device turned this computer away (see [Troubleshooting](#troubleshooting)) |
+
+Problems (a firewall blocking something, for example) show in a bar across the top, with **Fix Firewall…** or **Details…**.
+
+**Send audio to.** Click one or more speakers to play your desktop audio there, and **This Computer** to bring it back. Each speaker you're sending to has its own volume slider; your keyboard's volume keys change the volume of everything you're sending to. Chromecasts play in sync with each other. Several Apple TVs together aren't reliably in sync yet, and AirPlay and Chromecast together can't be synced. An Apple TV's slider sets the TV's own volume, the one its remote changes. Expect about 2 s of delay to AirPlay and 3–5 s to Chromecast, so it suits music better than video. **Settings → Low-Latency AirPlay 2 to Speakers** (experimental) streams to AirPlay speakers the way Airway streams to Apple TVs, with much less delay; a speaker that can't do it is sent audio the usual way.
 
 HomePods and Macs on version 27 refuse the older AirPlay that PipeWire uses, so Airway always streams to them with AirPlay 2. They need their AirPlay access set to *Anyone on the Same Network*: for a HomePod, in the Home app under *Home Settings → Allow Speakers & TV Access*; for a Mac, in *System Settings → General → AirDrop & Handoff → AirPlay Receiver*.
 
@@ -94,7 +97,7 @@ To mirror your phone's screen, use one of these. They record the screen and send
 - Android's own *Cast* button and screen mirroring use Google Cast, which only Google-certified devices can receive, so they won't list Airway. YouTube and Netflix also only cast that way.
 - Android apps can't enter a receiver PIN, so they always get the *Allow* question instead, even when a PIN is set.
 
-**Network.** Airway uses every network the computer is on, and treats the one with the default route as your home network. If that's the wrong one (for example a VPN, or a computer with both Wi-Fi and Ethernet), choose the right one in **Settings → Network**. The receiver then listens and advertises only there, only devices reached through it are listed, and **Fix firewall…** sets up that network.
+**Network.** Airway uses every network the computer is on, and treats the one with the default route as your home network. If that's the wrong one (for example a VPN, or a computer with both Wi-Fi and Ethernet), choose the right one in **Settings → Network**. The receiver then listens and advertises only there, only devices reached through it are listed, and **Fix Firewall…** sets up that network.
 
 **Media controls and notifications.** While something plays on the receiver, it shows in GNOME's media controls (the clock menu and the lock screen): pause and play for media from Android apps, stop for everything. A notification says when a device starts playing here, with a **Disconnect** button.
 
@@ -104,8 +107,8 @@ To mirror your phone's screen, use one of these. They record the screen and send
 
 The first time you use an Apple TV, Airway pairs with it; one pairing covers audio and mirroring.
 
-- **🔢** The TV shows a 4-digit code. Type it in.
-- **🔒** The TV has *Require Password* on, so it shows no code: enter its AirPlay password instead.
+- **Click to pair:** the TV shows a 4-digit code. Type it in.
+- **Click to enter its password:** the TV has *Require Password* on, so it shows no code; enter its AirPlay password instead.
 
 ## Troubleshooting
 
@@ -113,17 +116,17 @@ Airway checks for common problems itself and lists them at the top of the window
 
 | problem | what to do |
 |---|---|
-| 🛑 *Firewall blocks…* | Click **Fix firewall…**. The receiver's rules only cover the network they were set up on, so after you move to another one, Airway notifies you and its **Fix firewall…** button sets them up again. |
-| No speakers or TVs show up | Usually the firewall blocking Bonjour (mDNS); the top of the window says if so, and **Fix firewall…** opens it. Devices appear within 30 seconds of it opening. Otherwise, check that this computer is on the same network as your devices (not a guest Wi-Fi). |
-| ⚠️ *The firewall (ufw) may block Airway* (Ubuntu) | Airway can't read ufw's rules. If you've turned ufw on, click **Fix firewall…**. The warning clears once a TV or Chromecast has streamed from your computer. |
+| *Firewall blocks…* (bar at the top) | Click **Fix Firewall…**. The receiver's rules only cover the network they were set up on, so after you move to another one, Airway notifies you and its **Fix Firewall…** button sets them up again. |
+| No speakers or TVs show up | Usually the firewall blocking Bonjour (mDNS); the top of the window says if so, and **Fix Firewall…** opens it. Devices appear within 30 seconds of it opening. Otherwise, check that this computer is on the same network as your devices (not a guest Wi-Fi). |
+| ⚠️ *The firewall (ufw) may block Airway* (Ubuntu) | Airway can't read ufw's rules. If you've turned ufw on, click **Fix Firewall…**. The warning clears once a TV or Chromecast has streamed from your computer. |
 | An Apple device says *403 Forbidden* | Apple TVs on tvOS 27 only accept paired senders: click one to pair. HomePods and Macs are streamed with AirPlay 2, which needs their access setting at *Anyone on the Same Network* (see *Send audio to* above); with *Only People Sharing This Home* they refuse this computer. |
 | An iPad's mirrored screen is garbled | The RPM needs RPM Fusion's H.264 decoder: `sudo dnf install libavcodec-freeworld`. |
-| The iPad doesn't list Airway | Check that the receiver is on (🟢) and the iPad is on the same network. |
+| The iPad doesn't list Airway | Check that **Receive on This Computer** is on and the iPad is on the same network. |
 | An Apple TV says *Playing* but stays silent | Its sound probably goes to a Bluetooth speaker or headphones (*Settings → Video and Audio → Audio Output* on the TV), which drops the low-latency audio Airway sends. Turn it on under **Settings → Apple TV Audio** in Airway: it then plays through the TV's video player, like mirroring's sound, with a few seconds more delay. |
-| An Android app doesn't list Airway | Check that the receiver is on (🟢) and the firewall allows the receiver (the top of the window says if not). Some apps only search when opened: reopen the app. |
+| An Android app doesn't list Airway | Check that **Receive on This Computer** is on and the firewall allows the receiver (the top of the window says if not). Some apps only search when opened: reopen the app. |
 | A device can't play after you clicked *Deny* | It isn't asked about again for a minute. Try again after that. |
 | An Apple TV says "too many attempts" | Wait a minute or two and try pairing again. |
-| Mirroring to another computer fails with a timeout | Its firewall blocks the receiver: on that computer, click **Fix firewall…** in Airway. |
+| Mirroring to another computer fails with a timeout | Its firewall blocks the receiver: on that computer, click **Fix Firewall…** in Airway. |
 
 **Logs:** `journalctl --user -t airway -f`. When something goes wrong, turn on **Settings → Detailed Logging**, try again, and **Open** the log file under it: it has much more detail, ready to send with a bug report. Turn it off afterwards.
 
@@ -134,7 +137,10 @@ Airway checks for common problems itself and lists them at the top of the window
   ```sh
   sudo bash ~/.var/app/io.github.brent_holden.Airway/data/airway/airway-firewall disable
   flatpak uninstall --user --delete-data io.github.brent_holden.Airway
+  flatpak remote-delete --user airway
   ```
+
+  The last line removes Airway's Flatpak repository, which the install added.
 - **RPM:** `sudo dnf remove airway`; **Ubuntu package:** `sudo apt remove airway`. Either also removes Airway's firewall rules. Your settings stay in `~/.config/airway` and `~/.local/share/airway`.
 
 ## More

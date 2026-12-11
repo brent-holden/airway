@@ -566,7 +566,7 @@ pub fn can_autofix() -> bool {
 fn fix_hint() -> String {
     let cmd = fix_command();
     let how = if can_autofix() {
-        format!("Click \"Fix firewall…\" (asks for your password), or run this in a terminal:\n    {cmd}")
+        format!("Click \"Fix Firewall…\" (asks for your password), or run this in a terminal:\n    {cmd}")
     } else {
         format!("Run this in a terminal (Airway can't change the firewall from inside its sandbox):\n    {cmd}")
     };

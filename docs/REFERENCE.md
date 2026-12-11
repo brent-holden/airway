@@ -39,9 +39,9 @@ For detailed logs, turn on **Settings → Detailed Logging**: Airway logs its de
 | 6001–6020/udp | AirPlay speakers' replies to the audio sender |
 | 5353/udp | mDNS |
 
-`airway-firewall enable` (also run by **Fix firewall…** and `install.sh`) uses firewalld when it's running, otherwise ufw.
+`airway-firewall enable` (also run by **Fix Firewall…** and `install.sh`) uses firewalld when it's running, otherwise ufw.
 
-The Flatpak can't change the host firewall from its sandbox. Its **❗ Fix firewall…** saves a copy of this script in its data folder and shows the command to run it with `sudo`, with a **Copy command** button. It finds out which firewall the host uses from the host's `os-release`: Ubuntu and Debian mean ufw. ufw's rules can only be read as root, so on ufw systems Airway shows *may block* until a TV or Chromecast has streamed from the computer.
+The Flatpak can't change the host firewall from its sandbox. Its **Fix Firewall…** saves a copy of this script in its data folder and shows the command to run it with `sudo`, with a **Copy command** button. It finds out which firewall the host uses from the host's `os-release`: Ubuntu and Debian mean ufw. ufw's rules can only be read as root, so on ufw systems Airway shows *may block* until a TV or Chromecast has streamed from the computer.
 
 **ufw** (Ubuntu, Debian): it adds `ufw allow` rules with the comment `airway`. The receiver ports are allowed only from your LAN's IPv4 subnet and IPv6 prefixes, and the other ports from private address ranges. This works whether ufw is on or off. `disable` removes exactly those rules.
 

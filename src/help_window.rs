@@ -39,7 +39,7 @@ pub fn show(
         .margin_bottom(12)
         .build();
     if can_fix {
-        let fix = gtk::Button::with_label("Fix firewall…");
+        let fix = gtk::Button::with_label("Fix Firewall…");
         fix.add_css_class("suggested-action");
         let w = window.downgrade();
         fix.connect_clicked(move |_| {

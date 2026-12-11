@@ -126,9 +126,9 @@ impl Controller {
             let label = &t.label;
             let why = if !connected {
                 if firewall_maybe {
-                    format!("{label} couldn't reach this computer to fetch the stream: the firewall (ufw) is probably blocking it. Use Fix firewall…, then try again.")
+                    format!("{label} couldn't reach this computer to fetch the stream: the firewall (ufw) is probably blocking it. Use Fix Firewall…, then try again.")
                 } else if firewall_blocked {
-                    format!("{label} couldn't reach this computer to fetch the stream: the firewall blocks it. Use Fix firewall…, then try again.")
+                    format!("{label} couldn't reach this computer to fetch the stream: the firewall blocks it. Use Fix Firewall…, then try again.")
                 } else {
                     format!("{label} couldn't reach this computer to fetch the stream (TCP port {}). Check the firewall, or a VPN routing your network.", capture::HLS_PORT)
                 }
