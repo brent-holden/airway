@@ -37,6 +37,9 @@
   </keywords>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.11.0" date="2026-12-10">
+      <description><p>Everything is in the Airway window; the tray icon just opens it. A setting chooses whether closing the window keeps Airway running in the background.</p></description>
+    </release>
     <release version="0.10.0" date="2026-12-10">
       <description><p>An Airway window for desktops without a tray, a volume slider for each speaker, and AirPlay 2 to HomePods and Macs.</p></description>
     </release>

@@ -1,7 +1,7 @@
 %global app_id io.github.brent_holden.Airway
 
 Name:           airway
-Version:        0.10.0
+Version:        0.11.0
 Release:        1%{?dist}
 # GitHub releases group each major.minor: 0.7.0, 0.7.1… are all in "v0.7".
 %global minor_ver %(echo %{version} | cut -d. -f1,2)
@@ -142,6 +142,12 @@ fi
 %{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %changelog
+* Thu Dec 10 2026 Brent Holden - 0.11.0-1
+- Everything lives in the window; the tray icon shows status and opens
+  it (menu: Open Airway, Quit)
+- Setting: keep running in the background when the window is closed
+  (on by default; off quits)
+
 * Thu Dec 10 2026 Brent Holden - 0.10.0-1
 - Airway window (app grid, tray left-click, launching again): everything
   in the tray menu, for desktops without a tray; single instance;
