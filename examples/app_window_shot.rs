@@ -62,7 +62,7 @@ fn main() {
         });
         w.update(&v);
         // Tall enough to show every section.
-        w.window().set_default_size(520, 980);
+        w.window().set_default_size(600, 980);
         w.present();
         match std::env::var("AIRWAY_SHOT_PAGE").as_deref() {
             Ok("settings") => w.show_page("settings"),

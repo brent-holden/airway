@@ -64,7 +64,7 @@ impl AppWindow {
         let window = adw::ApplicationWindow::builder()
             .application(app)
             .title("Airway")
-            .default_width(520)
+            .default_width(600)
             .default_height(720)
             .hide_on_close(true)
             .build();
@@ -383,7 +383,7 @@ impl AppWindow {
         recv.add(&forget);
         groups.push(recv);
 
-        let play = adw::PreferencesGroup::builder().title("Playback").build();
+        let play = adw::PreferencesGroup::builder().title("Playback").description("Mirroring Quality takes effect the next time mirroring starts").build();
         play.add(&self.quality_row(v));
         play.add(&self.switch_row("Open Mirror Window Full Screen", None, v.fullscreen, Command::ToggleFullscreen));
         play.add(&self.switch_row("Remember Audio Destination", Some("Send audio to the same speakers next time"), v.restore_audio, Command::ToggleRestoreAudio));
@@ -409,7 +409,7 @@ impl AppWindow {
             groups.push(g);
         }
 
-        let net = adw::PreferencesGroup::builder().title("Network").build();
+        let net = adw::PreferencesGroup::builder().title("Network").description("Where Airway receives and finds devices").build();
         net.add(&self.network_row(v));
         groups.push(net);
 
@@ -449,9 +449,12 @@ impl AppWindow {
     fn quality_row(&self, v: &View) -> adw::ComboRow {
         use crate::airplay_video::capture::Quality;
         let labels: Vec<&str> = Quality::ALL.iter().map(|q| q.label()).collect();
+        // The choice shows under the title, where it has room (beside it,
+        // the longer labels were cut off).
         let row = adw::ComboRow::builder()
             .title("Mirroring Quality")
-            .subtitle("For mirroring to TVs; takes effect the next time mirroring starts")
+            .use_subtitle(true)
+            .tooltip_text("For mirroring to TVs; takes effect the next time mirroring starts")
             .model(&gtk::StringList::new(&labels))
             .build();
         row.set_selected(Quality::ALL.iter().position(|q| *q == v.mirror_quality).unwrap_or(1) as u32);
@@ -480,7 +483,12 @@ impl AppWindow {
             labels.push(format!("{n} (not connected)"));
         }
         let list = gtk::StringList::new(&labels.iter().map(String::as_str).collect::<Vec<_>>());
-        let row = adw::ComboRow::builder().title("Network").subtitle("Where Airway receives and finds devices").model(&list).build();
+        let row = adw::ComboRow::builder()
+            .title("Network")
+            .use_subtitle(true)
+            .tooltip_text("Where Airway receives and finds devices")
+            .model(&list)
+            .build();
         row.set_selected(names.iter().position(|n| *n == v.network).unwrap_or(0) as u32);
         let tx = self.cmd.clone();
         row.connect_selected_notify(move |r| {

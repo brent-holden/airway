@@ -191,10 +191,10 @@ impl Quality {
 
     pub fn label(self) -> &'static str {
         match self {
-            Quality::Lighter => "Lighter (720p): easier on busy Wi-Fi",
-            Quality::Standard => "Standard (1080p)",
-            Quality::Smoother => "Smoother (1080p, 60 fps)",
-            Quality::Sharpest => "Sharpest (4K): needs a fast network",
+            Quality::Lighter => "Lighter: 720p, easier on busy Wi-Fi",
+            Quality::Standard => "Standard: 1080p",
+            Quality::Smoother => "Smoother: 1080p at 60 fps",
+            Quality::Sharpest => "Sharpest: 4K, needs a fast network",
         }
     }
 }
