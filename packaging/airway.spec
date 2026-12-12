@@ -1,7 +1,7 @@
 %global app_id io.github.brent_holden.Airway
 
 Name:           airway
-Version:        0.18.1
+Version:        0.18.2
 Release:        1%{?dist}
 # GitHub releases group each major.minor: 0.7.0, 0.7.1… are all in "v0.7".
 %global minor_ver %(echo %{version} | cut -d. -f1,2)
@@ -143,6 +143,11 @@ fi
 %{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %changelog
+* Sat Dec 12 2026 Brent Holden - 0.18.2-1
+- A Chromecast that never started playing (e.g. the firewall blocks its
+  stream) says why instead of "Dropped out. Reconnecting…"; only one
+  that was playing is reconnected
+
 * Sat Dec 12 2026 Brent Holden - 0.18.1-1
 - Settings: Mirroring Quality and Network show their choice in full
   (under the title instead of cut off beside it); wider window

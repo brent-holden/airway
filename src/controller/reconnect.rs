@@ -24,6 +24,31 @@ pub(super) fn ended_on_purpose(reason: &str) -> bool {
     reason.contains("another device started casting") || reason.contains("stopped on the device")
 }
 
+/// What to do when a Chromecast session ends with `reason`.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum CastEnd {
+    /// It was playing and dropped out (or a reconnect attempt failed):
+    /// keep trying.
+    Reconnect,
+    /// Someone else took it over or stopped it on the device.
+    LeaveStopped,
+    /// It never started (e.g. couldn't fetch the stream): say why, don't
+    /// retry behind the user's back.
+    Failed,
+}
+
+/// `was_playing`: it had started playing; `retrying`: this was a reconnect
+/// attempt.
+pub(super) fn cast_end(reason: &str, was_playing: bool, retrying: bool) -> CastEnd {
+    if ended_on_purpose(reason) {
+        CastEnd::LeaveStopped
+    } else if was_playing || retrying {
+        CastEnd::Reconnect
+    } else {
+        CastEnd::Failed
+    }
+}
+
 /// The wait before attempt number `attempts` (counting from 0), or None
 /// once the attempts are used up.
 pub(super) fn backoff(attempts: usize) -> Option<Duration> {
@@ -126,6 +151,12 @@ mod tests {
         assert!(ended_on_purpose("casting was stopped on the device"));
         assert!(!ended_on_purpose("connection to Kitchen lost"));
         assert!(!ended_on_purpose("playback ended (ERROR)"));
+        // Only something that was playing (or is being reconnected) is
+        // retried; a speaker that never started reports why instead.
+        assert_eq!(cast_end("connection to Kitchen lost", true, false), CastEnd::Reconnect);
+        assert_eq!(cast_end("device rejected the stream (LOAD_FAILED)", false, false), CastEnd::Failed);
+        assert_eq!(cast_end("device rejected the stream (LOAD_FAILED)", false, true), CastEnd::Reconnect);
+        assert_eq!(cast_end("another device started casting", true, false), CastEnd::LeaveStopped);
         // Growing waits, then no more attempts.
         assert_eq!(backoff(0), Some(Duration::from_secs(5)));
         assert!(backoff(1) > backoff(0));

@@ -2,6 +2,7 @@
 //! Chromecasts and Apple TVs playing through their video player; volume.
 
 use super::*;
+use airway::cast::stream::HTTP_PORT as CAST_STREAM_PORT;
 
 impl Controller {
     pub(super) async fn set_targets(&mut self, targets: Vec<String>) {
@@ -134,25 +135,37 @@ impl Controller {
                 self.cast.ended(&id);
                 let covered = self.cast_cover.remove(&id).unwrap_or_else(|| vec![id.clone()]);
                 let keys: Vec<String> = covered.iter().map(|c| tray::cast_key(c)).collect();
+                let was_playing = keys.iter().any(|k| self.view.cast_playing.contains(k));
+                let retrying = keys.iter().any(|k| self.dropped.contains_key(k));
                 if self.view.targets.iter().any(|k| keys.contains(k)) {
                     let t: Vec<String> = self.view.targets.iter().filter(|k| !keys.contains(k)).cloned().collect();
                     self.set_targets(t).await;
                 }
-                match reason {
-                    // Lost rather than stopped by someone: reconnect.
-                    Some(r) if !reconnect::ended_on_purpose(&r) => {
+                let Some(r) = reason else { return };
+                match reconnect::cast_end(&r, was_playing, retrying) {
+                    // It was playing and got lost: reconnect.
+                    reconnect::CastEnd::Reconnect => {
                         log::info!("{name}: {r}");
                         self.view.audio_error = Some(format!("{name} dropped out ({r}); reconnecting…"));
                         self.note_dropped(&keys);
                     }
-                    Some(r) => {
-                        // Someone else chose: don't reconnect these.
+                    // Someone else chose: don't reconnect these.
+                    reconnect::CastEnd::LeaveStopped => {
                         for k in &keys {
                             self.forget_dropped(Some(k));
                         }
                         self.view.audio_error = Some(format!("{name}: {r}"));
                     }
-                    None => {}
+                    // It never started: say why (the firewall, usually).
+                    reconnect::CastEnd::Failed => {
+                        self.view.failed.extend(keys.iter().cloned());
+                        let firewall = self.view.issues.iter().any(|i| i.fix.is_firewall());
+                        self.view.audio_error = Some(if firewall && (r.contains("rejected the stream") || r.contains(&CAST_STREAM_PORT.to_string())) {
+                            format!("{name} couldn't fetch the audio from this computer: the firewall blocks it. Use Fix Firewall…, then try again.")
+                        } else {
+                            format!("{name}: {r}")
+                        });
+                    }
                 }
             }
             CastEvent::Volume { id, level } => {
