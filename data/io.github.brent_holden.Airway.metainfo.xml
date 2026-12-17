@@ -37,6 +37,9 @@
   </keywords>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.18.3" date="2026-12-17">
+      <description><p>Firewall diagnosis sees allowances in firewalld policies, not just zones, so "Fix Firewall…" no longer complains about traffic the kernel already accepts.</p></description>
+    </release>
     <release version="0.18.2" date="2026-12-12">
       <description><p>A Chromecast that can't start says why (often the firewall) instead of reconnecting over and over.</p></description>
     </release>

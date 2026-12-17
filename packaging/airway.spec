@@ -1,7 +1,7 @@
 %global app_id io.github.brent_holden.Airway
 
 Name:           airway
-Version:        0.18.2
+Version:        0.18.3
 Release:        1%{?dist}
 # GitHub releases group each major.minor: 0.7.0, 0.7.1… are all in "v0.7".
 %global minor_ver %(echo %{version} | cut -d. -f1,2)
@@ -143,6 +143,12 @@ fi
 %{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %changelog
+* Thu Dec 17 2026 Brent Holden - 0.18.3-1
+- Firewall diagnosis sees allowances in firewalld policies, not just
+  zones: firewalld names policy rich rules "rich_rules", so every
+  allowance in a policy was invisible and "Fix Firewall…" complained
+  about traffic the kernel accepted
+
 * Sat Dec 12 2026 Brent Holden - 0.18.2-1
 - A Chromecast that never started playing (e.g. the firewall blocks its
   stream) says why instead of "Dropped out. Reconnecting…"; only one
