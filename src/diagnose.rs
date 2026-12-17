@@ -259,7 +259,15 @@ impl Firewall {
             for (proto, lo, hi) in ports {
                 fw.allows.push(Allow { source: None, proto, lo, hi });
             }
-            for r in get::<Vec<String>>(b, "rules_str").unwrap_or_default() {
+            // Zone settings call their rich rules "rules_str"; policy
+            // settings call them "rich_rules". Read both so allowances
+            // living in a policy (e.g. a firewalld policy a distro's
+            // automation re-templates zones around) are seen, not just
+            // those in the interface's zone.
+            let rules = get::<Vec<String>>(b, "rules_str").unwrap_or_default()
+                .into_iter()
+                .chain(get::<Vec<String>>(b, "rich_rules").unwrap_or_default());
+            for r in rules {
                 if !r.trim_end().ends_with("accept") || r.contains(" NOT") || r.contains("source-port") {
                     continue;
                 }
