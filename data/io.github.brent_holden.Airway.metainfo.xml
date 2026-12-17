@@ -37,6 +37,9 @@
   </keywords>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.19.1" date="2026-12-17">
+      <description><p>The Fix Firewall Configuration row's copy button is a small icon instead of a wide labeled button.</p></description>
+    </release>
     <release version="0.19.0" date="2026-12-17">
       <description><p>Settings → Troubleshooting has Fix Firewall Configuration: fix it right there with your password (native installs) or copy the command to run in a terminal.</p></description>
     </release>
