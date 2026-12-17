@@ -1,7 +1,7 @@
 %global app_id io.github.brent_holden.Airway
 
 Name:           airway
-Version:        0.18.3
+Version:        0.18.4
 Release:        1%{?dist}
 # GitHub releases group each major.minor: 0.7.0, 0.7.1… are all in "v0.7".
 %global minor_ver %(echo %{version} | cut -d. -f1,2)
@@ -143,6 +143,10 @@ fi
 %{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %changelog
+* Thu Dec 17 2026 Brent Holden - 0.18.4-1
+- About dialog: the author's name is no longer shown on the main
+  page, only in Credits
+
 * Thu Dec 17 2026 Brent Holden - 0.18.3-1
 - Firewall diagnosis sees allowances in firewalld policies, not just
   zones: firewalld names policy rich rules "rich_rules", so every
