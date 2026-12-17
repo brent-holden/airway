@@ -37,6 +37,9 @@ fi
 git -C "$PAGES" config user.name "$(git config user.name)"
 git -C "$PAGES" config user.email "$(git config user.email)"
 [ -d "$PAGES/repo" ] || ostree init --mode=archive-z2 --repo="$PAGES/repo"
+# git doesn't clone empty directories, and build-update-repo wants to list
+# refs/remotes even when there are none
+mkdir -p "$PAGES/repo/refs/remotes"
 
 echo "==> Adding $APP $VERSION to the repository"
 flatpak build-commit-from --gpg-sign="$KEY" --src-repo=dist/flatpak-repo \
