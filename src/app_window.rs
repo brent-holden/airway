@@ -430,6 +430,31 @@ impl AppWindow {
         open.add_suffix(&b);
         trouble.add(&open);
 
+        // Always available, not only when a problem bar shows: also for
+        // setting the firewall up ahead of time or after moving networks.
+        let fw_cmd = crate::diagnose::fix_command();
+        let fw = adw::ActionRow::builder()
+            .title("Fix Firewall Configuration")
+            .subtitle(glib::markup_escape_text(if crate::diagnose::can_autofix() {
+                "Airway's ports, allowed from your local network only. Fix Now asks for your password; copy the command to run it yourself"
+            } else {
+                "Airway's ports, allowed from your local network only. Airway can't change the firewall from inside its sandbox: copy the command and run it in a terminal"
+            }).as_str())
+            .build();
+        let copy = gtk::Button::with_label("Copy command");
+        copy.set_tooltip_text(Some(&fw_cmd));
+        copy.connect_clicked(move |b| {
+            b.clipboard().set_text(&fw_cmd);
+            b.set_label("Copied");
+        });
+        fw.add_suffix(&copy);
+        if crate::diagnose::can_autofix() {
+            let now = self.button("Fix Now", Command::FixFirewall);
+            now.add_css_class("suggested-action");
+            fw.add_suffix(&now);
+        }
+        trouble.add(&fw);
+
         let start = adw::PreferencesGroup::builder().title("Startup").build();
         start.add(&self.switch_row("Start Airway at Login", None, v.autostart, Command::ToggleAutostart));
         start.add(&self.switch_row("Start in the Tray", Some("Don't open this window when Airway starts"), v.start_in_tray, Command::ToggleStartInTray));
