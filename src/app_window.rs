@@ -441,11 +441,24 @@ impl AppWindow {
                 "Airway's ports, allowed from your local network only. Airway can't change the firewall from inside its sandbox: copy the command and run it in a terminal"
             }).as_str())
             .build();
-        let copy = gtk::Button::with_label("Copy command");
-        copy.set_tooltip_text(Some(&fw_cmd));
+        let copy = gtk::Button::builder()
+            .icon_name("edit-copy")
+            .css_classes(["flat", "circular"])
+            .valign(gtk::Align::Center)
+            .tooltip_text("Copy the command to fix the firewall")
+            .build();
+        let copy_w = copy.downgrade();
         copy.connect_clicked(move |b| {
             b.clipboard().set_text(&fw_cmd);
-            b.set_label("Copied");
+            b.set_icon_name("object-select");
+            b.set_tooltip_text(Some("Copied"));
+            let w = copy_w.clone();
+            glib::timeout_add_local_once(Duration::from_millis(1500), move || {
+                if let Some(b) = w.upgrade() {
+                    b.set_icon_name("edit-copy");
+                    b.set_tooltip_text(Some("Copy the command to fix the firewall"));
+                }
+            });
         });
         fw.add_suffix(&copy);
         if crate::diagnose::can_autofix() {
