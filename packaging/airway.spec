@@ -1,7 +1,7 @@
 %global app_id io.github.brent_holden.Airway
 
 Name:           airway
-Version:        0.18.4
+Version:        0.19.0
 Release:        1%{?dist}
 # GitHub releases group each major.minor: 0.7.0, 0.7.1… are all in "v0.7".
 %global minor_ver %(echo %{version} | cut -d. -f1,2)
@@ -143,6 +143,12 @@ fi
 %{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %changelog
+* Thu Dec 17 2026 Brent Holden - 0.19.0-1
+- Settings → Troubleshooting → Fix Firewall Configuration: always
+  available (not just when the problem bar shows) — Fix Now asks for
+  your password on native installs; Copy command for running it in a
+  terminal, the Flatpak's option
+
 * Thu Dec 17 2026 Brent Holden - 0.18.4-1
 - About dialog: the author's name is no longer shown on the main
   page, only in Credits
