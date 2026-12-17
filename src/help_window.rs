@@ -99,7 +99,6 @@ pub fn about(parent: Option<&gtk::Widget>) {
         .application_icon("io.github.brent_holden.Airway")
         .version(env!("CARGO_PKG_VERSION"))
         .comments("Play your desktop audio on AirPlay and Chromecast speakers, mirror your screen to an Apple TV, and play from iPads, iPhones and Android apps on this computer.")
-        .developer_name("Brent Holden")
         .website("https://github.com/brent-holden/airway")
         .issue_url("https://github.com/brent-holden/airway/issues")
         .license_type(gtk::License::Gpl30)
