@@ -27,7 +27,7 @@ Each release also has a single-file bundle (`airway-X.Y.Z.flatpak`) on the [rele
 
 ```sh
 sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
-sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.19/airway-0.19.2-1.fc45.x86_64.rpm
+sudo dnf install https://github.com/brent-holden/airway/releases/download/v0.19/airway-0.19.3-1.fc45.x86_64.rpm
 ```
 
 The first line enables [RPM Fusion](https://rpmfusion.org/Configuration), which screen mirroring needs for its video codecs. Audio works without it.
@@ -37,8 +37,8 @@ The first line enables [RPM Fusion](https://rpmfusion.org/Configuration), which 
 For Ubuntu 26.04 LTS and 26.10:
 
 ```sh
-wget https://github.com/brent-holden/airway/releases/download/v0.19/airway_0.19.2-1ubuntu26.04_amd64.deb
-sudo apt install ./airway_0.18.4-1ubuntu26.04_amd64.deb
+wget https://github.com/brent-holden/airway/releases/download/v0.19/airway_0.19.3-1ubuntu26.04_amd64.deb
+sudo apt install ./airway_0.19.3-1ubuntu26.04_amd64.deb
 ```
 
 Ubuntu's own codecs cover screen mirroring, so there's nothing else to add.
@@ -129,6 +129,7 @@ Airway checks for common problems itself and lists them at the top of the window
 | A device can't play after you clicked *Deny* | It isn't asked about again for a minute. Try again after that. |
 | An Apple TV says "too many attempts" | Wait a minute or two and try pairing again. |
 | Mirroring to another computer fails with a timeout | Its firewall blocks the receiver: on that computer, click **Fix Firewall…** in Airway. |
+| Sharing just the Airway window in a video call (Google Meet in Chrome) shows only part of it | That's a GNOME/Chrome bug with fractional display scales such as 125%. Airway works around it since 0.19.3 by drawing its window at 2× and letting GNOME scale it down (text can look a touch softer at 125%); 100% and 200% are unaffected. To go back to GTK's exact fractional scaling, start Airway with `AIRWAY_FRACTIONAL_SCALING=1`. |
 
 **Logs:** `journalctl --user -t airway -f`. When something goes wrong, turn on **Settings → Detailed Logging**, try again, and **Open** the log file under it: it has much more detail, ready to send with a bug report. Turn it off afterwards.
 
