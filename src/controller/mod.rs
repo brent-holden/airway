@@ -825,7 +825,12 @@ pub(crate) async fn controller(
     }
     c.probe_airplay().await;
 
-    match (Tray { view: c.view.clone(), cmd: cmd_tx.clone() }).spawn().await {
+    // In a Flatpak every app has its own PID namespace (Airway is usually
+    // PID 2), so ksni's well-known name `StatusNotifierItem-<pid>-<n>`
+    // collides with other sandboxed tray apps and one icon goes missing.
+    // Register under our unique bus name (`:1.NNN`) instead, which can't.
+    let tray = Tray { view: c.view.clone(), cmd: cmd_tx.clone() };
+    match tray.disable_dbus_name(airway::net::in_flatpak()).spawn().await {
         Ok(h) => c.tray = Some(h),
         Err(e) => {
             log::info!("no tray host ({e}): Airway is reached from the app grid. On GNOME, the \"AppIndicator and KStatusNotifierItem Support\" extension adds the tray icon.");

@@ -298,8 +298,9 @@ impl ksni::Tray for Tray {
         self.send(Command::ShowWindow(None));
     }
 
+    /// The app ID, so no other app's item can share it.
     fn id(&self) -> String {
-        "airway".into()
+        "io.github.brent_holden.Airway".into()
     }
 
     fn title(&self) -> String {
