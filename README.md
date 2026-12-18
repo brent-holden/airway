@@ -9,6 +9,8 @@ AirPlay and Chromecast for your Linux desktop. Airway is an app that lets you:
 
 Tested with Apple TVs on tvOS 26 and 27, and iOS 27.
 
+<p align="center"><img src="docs/screenshot.png" width="600" alt="The Airway window: desktop audio playing on a Kitchen AirPlay speaker and a Nest Hub, a Living Room Apple TV ready to mirror to, and the receiver playing a video from an Android app"></p>
+
 ## Install
 
 ### Flatpak (recommended)

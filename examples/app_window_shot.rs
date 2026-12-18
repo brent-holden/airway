@@ -3,6 +3,11 @@
 //! screen):
 //!
 //!   cargo run --example app_window_shot -- out.png
+//!
+//! The sample devices are made up, so the picture is safe to publish
+//! (scripts/readme-screenshot.sh makes docs/screenshot.png this way).
+//! AIRWAY_SHOT_PAGE=settings|about picks the page, AIRWAY_SHOT_ISSUE=1 adds
+//! the problem banner, and AIRWAY_SHOT_HEIGHT sets the window height.
 
 use airway::app_window::AppWindow;
 use airway::audio_out::AirPlaySink;
@@ -25,14 +30,14 @@ fn main() {
         let mut v = View {
             devices: vec![
                 speaker("raop_sink.kitchen", "Kitchen", "AudioAccessory5,1"),
-                speaker("raop_sink.family", "Family Room", "AppleTV14,1"),
-                speaker("raop_sink.lg", "LG Speaker", "LG"),
+                speaker("raop_sink.living", "Living Room", "AppleTV14,1"),
+                speaker("raop_sink.office", "Office Speaker", "Speaker"),
             ],
             casts: vec![CastDevice {
                 id: "abc".into(),
                 name: "Nest Hub".into(),
                 model: "Google Nest Hub".into(),
-                addr: "192.168.20.5".parse().unwrap(),
+                addr: "192.168.1.20".parse().unwrap(),
                 port: 8009,
                 iface: "wlan0".into(),
                 members: vec![],
@@ -47,22 +52,25 @@ fn main() {
             start_in_tray: false,
             network: Some("wlp0s20f3".into()),
             interfaces: vec![
-                airway::net::NetIface { name: "wlp0s20f3".into(), kind: "Wi-Fi", addr: Some("192.168.0.12".parse().unwrap()) },
-                airway::net::NetIface { name: "tailscale0".into(), kind: "VPN", addr: Some("100.105.123.91".parse().unwrap()) },
+                airway::net::NetIface { name: "wlp0s20f3".into(), kind: "Wi-Fi", addr: Some("192.168.1.12".parse().unwrap()) },
+                airway::net::NetIface { name: "tailscale0".into(), kind: "VPN", addr: Some("100.64.0.7".parse().unwrap()) },
             ],
             ..Default::default()
         };
         v.cast_playing.insert("cast:abc".into());
         v.volumes.insert("raop_sink.kitchen".into(), 0.6);
         v.volumes.insert("cast:abc".into(), 0.35);
-        v.issues.push(airway::diagnose::Issue {
-            title: "Firewall blocks the receiver".into(),
-            detail: String::new(),
-            fix: airway::diagnose::Fix::Firewall,
-        });
+        if std::env::var("AIRWAY_SHOT_ISSUE").is_ok_and(|v| v == "1") {
+            v.issues.push(airway::diagnose::Issue {
+                title: "Firewall blocks the receiver".into(),
+                detail: String::new(),
+                fix: airway::diagnose::Fix::Firewall,
+            });
+        }
         w.update(&v);
-        // Tall enough to show every section.
-        w.window().set_default_size(600, 980);
+        // Tall enough to show every section by default.
+        let height = std::env::var("AIRWAY_SHOT_HEIGHT").ok().and_then(|h| h.parse().ok()).unwrap_or(980);
+        w.window().set_default_size(600, height);
         w.present();
         match std::env::var("AIRWAY_SHOT_PAGE").as_deref() {
             Ok("settings") => w.show_page("settings"),
