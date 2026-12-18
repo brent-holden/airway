@@ -1,7 +1,7 @@
 %global app_id io.github.brent_holden.Airway
 
 Name:           airway
-Version:        0.19.1
+Version:        0.19.2
 Release:        1%{?dist}
 # GitHub releases group each major.minor: 0.7.0, 0.7.1… are all in "v0.7".
 %global minor_ver %(echo %{version} | cut -d. -f1,2)
@@ -143,6 +143,10 @@ fi
 %{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %changelog
+* Fri Dec 18 2026 Brent Holden - 0.19.2-1
+- Tray icon always shows in the Flatpak, even alongside other sandboxed
+  tray apps (unique D-Bus name)
+
 * Thu Dec 17 2026 Brent Holden - 0.19.1-1
 - Fix Firewall Configuration's copy button is a small icon button
   instead of a wide labeled one
