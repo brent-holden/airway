@@ -1,6 +1,6 @@
 [package]
 name = "airway"
-version = "0.19.2"
+version = "0.19.3"
 edition = "2024"
 rust-version = "1.93"
 license = "GPL-3.0-or-later"
