@@ -102,6 +102,7 @@ cargo run --example window_capture_test            # frames GNOME delivers for a
 cargo run --example window_mirror_test             # the real mirroring pipeline on a picked window, no TV
 cargo run --example dlna_test                      # the DLNA renderer end to end, as an Android app would drive it (no window)
 cargo run --example app_window_shot -- out.png      # renders the Airway window with sample devices (mutter --headless keeps it off screen)
+scripts/readme-screenshot.sh                       # remakes docs/screenshot.png, the README picture, from the same made-up devices
 cargo run --example mpris_test                     # the media-controls player (use dbus-run-session -- … for a private bus)
 ```
 
