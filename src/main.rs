@@ -30,7 +30,38 @@ async fn print_speakers() -> Result<()> {
     Ok(())
 }
 
+/// The Wayland protocol GTK uses to draw at exactly the display's fractional
+/// scale (e.g. 125%).
+const FRACTIONAL_SCALE_PROTOCOL: &str = "wp_fractional_scale_manager_v1";
+
+/// The GDK_WAYLAND_DISABLE value that keeps GTK off fractional scaling, given
+/// the current one; None when nothing needs changing.
+///
+/// Sharing just Airway's window in a video call (Google Meet in Chrome, via
+/// GNOME's screen-cast portal) showed only its top-left part at a fractional
+/// display scale like 125%: a window drawn at exactly 1.25× is cropped as if
+/// it were drawn at 1×. Without the protocol, GTK draws at the next whole
+/// scale (2×) and GNOME scales it down, as for Chrome's own windows, which
+/// share whole. At whole scales (100%, 200%) nothing changes.
+/// AIRWAY_FRACTIONAL_SCALING=1 keeps GTK's fractional scaling.
+fn gdk_wayland_disable(current: Option<&str>, keep_fractional: bool) -> Option<String> {
+    let current = current.unwrap_or("");
+    if keep_fractional || current.split([':', ',', ' ']).any(|p| p == FRACTIONAL_SCALE_PROTOCOL) {
+        return None;
+    }
+    Some(if current.is_empty() {
+        FRACTIONAL_SCALE_PROTOCOL.to_string()
+    } else {
+        format!("{current}:{FRACTIONAL_SCALE_PROTOCOL}")
+    })
+}
+
 fn main() -> Result<()> {
+    let keep_fractional = std::env::var("AIRWAY_FRACTIONAL_SCALING").is_ok_and(|v| v == "1");
+    if let Some(value) = gdk_wayland_disable(std::env::var("GDK_WAYLAND_DISABLE").ok().as_deref(), keep_fractional) {
+        // SAFETY: first thing in main, before any other thread exists.
+        unsafe { std::env::set_var("GDK_WAYLAND_DISABLE", value) };
+    }
     airway::logging::init();
     airway::logging::set_detailed(Config::load().detailed_logging);
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -256,3 +287,21 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gdk_wayland_disable_adds_the_fractional_scale_protocol() {
+        assert_eq!(gdk_wayland_disable(None, false).as_deref(), Some("wp_fractional_scale_manager_v1"));
+        assert_eq!(gdk_wayland_disable(Some(""), false).as_deref(), Some("wp_fractional_scale_manager_v1"));
+        assert_eq!(
+            gdk_wayland_disable(Some("zwp_tablet_manager_v2"), false).as_deref(),
+            Some("zwp_tablet_manager_v2:wp_fractional_scale_manager_v1")
+        );
+        assert_eq!(gdk_wayland_disable(Some("wp_fractional_scale_manager_v1"), false), None);
+        assert_eq!(gdk_wayland_disable(Some("a:wp_fractional_scale_manager_v1"), false), None);
+        assert_eq!(gdk_wayland_disable(None, true), None); // AIRWAY_FRACTIONAL_SCALING=1
+    }
+}

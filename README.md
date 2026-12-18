@@ -129,6 +129,7 @@ Airway checks for common problems itself and lists them at the top of the window
 | A device can't play after you clicked *Deny* | It isn't asked about again for a minute. Try again after that. |
 | An Apple TV says "too many attempts" | Wait a minute or two and try pairing again. |
 | Mirroring to another computer fails with a timeout | Its firewall blocks the receiver: on that computer, click **Fix Firewall…** in Airway. |
+| Sharing just the Airway window in a video call (Google Meet in Chrome) shows only part of it | That's a GNOME/Chrome bug with fractional display scales such as 125%. Airway works around it since 0.19.3 by drawing its window at 2× and letting GNOME scale it down (text can look a touch softer at 125%); 100% and 200% are unaffected. To go back to GTK's exact fractional scaling, start Airway with `AIRWAY_FRACTIONAL_SCALING=1`. |
 
 **Logs:** `journalctl --user -t airway -f`. When something goes wrong, turn on **Settings → Detailed Logging**, try again, and **Open** the log file under it: it has much more detail, ready to send with a bug report. Turn it off afterwards.
 
