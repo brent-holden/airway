@@ -17,8 +17,8 @@ rm -rf "$TOP"
 mkdir -p "$TOP"/{SOURCES,SPECS,SRPMS} "$OUT"
 
 echo "==> Source tarball ($NAME-$VERSION)"
-tar --exclude=./target --exclude=./dist --exclude=./vendor --exclude=./.cargo \
-    --transform "s,^\.,$NAME-$VERSION," -czf "$TOP/SOURCES/$NAME-$VERSION.tar.gz" .
+# Only what git tracks (at HEAD): never .git, build output or local files
+git archive --format=tar.gz --prefix="$NAME-$VERSION/" -o "$TOP/SOURCES/$NAME-$VERSION.tar.gz" HEAD
 
 echo "==> Vendored crates"
 command -v cargo-vendor-filterer >/dev/null || { echo "need cargo-vendor-filterer (dnf install cargo-vendor-filterer)" >&2; exit 1; }
