@@ -266,6 +266,10 @@
       *, *::before, *::after { animation: none !important; transition: none !important; }
       .js .replay-row { display: none; }
     }
+  
+    /* The install command is readable immediately. The demo must never
+       delay or hide the one command visitors came to copy. */
+    .cmd { opacity: 1; animation: none; }
   </style>
 </head>
 <body>
