@@ -1,7 +1,7 @@
 %global app_id io.github.brent_holden.Airway
 
 Name:           airway
-Version:        0.19.3
+Version:        0.20.0
 Release:        1%{?dist}
 # GitHub releases group each major.minor: 0.7.0, 0.7.1… are all in "v0.7".
 %global minor_ver %(echo %{version} | cut -d. -f1,2)
@@ -143,6 +143,15 @@ fi
 %{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %changelog
+* Sat Dec 19 2026 Brent Holden - 0.20.0-1
+- Videos that iPhone and iPad apps hand over with AirPlay (such as Plex)
+  play in the receiver window, controlled from the phone; mirroring showed
+  them black
+- For Plex, the server sends the original video instead of converting it,
+  so 4K HDR films play without stopping to buffer
+- Network streams play with playbin3 and pause while their buffer refills
+- The receiver window is named after the device, not its address
+
 * Fri Dec 18 2026 Brent Holden - 0.19.3-1
 - Sharing just Airway's window in a video call shows the whole window at
   fractional display scales such as 125% (draws at 2x for GNOME to scale)

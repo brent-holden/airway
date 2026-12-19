@@ -37,6 +37,9 @@
   </keywords>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.20.0" date="2026-12-19">
+      <description><p>Videos from iPhone and iPad apps such as Plex play on your computer: pick Airway with the AirPlay button in the app, and the phone becomes the remote. Mirroring the screen showed them black. Plex sends the original video instead of converting it, so 4K HDR films play smoothly, and the window is named after your device.</p></description>
+    </release>
     <release version="0.19.3" date="2026-12-18">
       <description><p>Sharing just the Airway window in a video call shows the whole window at fractional display scales such as 125%, not only its top-left part.</p></description>
     </release>
