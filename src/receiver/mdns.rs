@@ -4,7 +4,18 @@
 
 use anyhow::Result;
 
-pub const FEATURES: &str = "0x5A7FFEE6,0x0";
+/// AirPlay feature bits, as advertised in mDNS ("features"/"ft") and in
+/// `/info` and `/server-info`. Bits 0 (video) and 4 (HTTP Live Streaming)
+/// let apps such as Plex hand a video over (`POST /play` with its URL)
+/// instead of only mirroring the screen, which they black out.
+pub const FEATURES: &str = "0x5A7FFEF7,0x0";
+
+/// [`FEATURES`] as a number.
+pub fn features() -> u64 {
+    let (lo, hi) = FEATURES.split_once(',').expect("two halves");
+    let n = |s: &str| u64::from_str_radix(s.trim_start_matches("0x"), 16).expect("hex");
+    n(lo) | (n(hi) << 32)
+}
 pub const MODEL: &str = "AppleTV3,2";
 pub const SRCVERS: &str = "220.68";
 pub const PI: &str = "2e388006-13ba-4041-9a67-25dd4a43d536";
@@ -89,5 +100,21 @@ impl Advertisement {
     /// Resolves when the advertisement fails (e.g. name collision).
     pub async fn failed(&mut self) -> String {
         self.published.failed().await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Bits 0 (video) and 4 (HLS) make iOS hand a video over (`POST /play`)
+    /// instead of blacking it out when mirroring; bit 7 is screen mirroring.
+    #[test]
+    fn features_advertise_video_and_mirroring() {
+        let f = super::features();
+        assert_eq!(f, 0x5A7FFEF7);
+        for bit in [0, 4, 7, 9, 27] {
+            assert!(f & (1 << bit) != 0, "bit {bit}");
+        }
+        // No HEVC screen mirroring (bit 42): the mirror path is H.264 only.
+        assert!(f & (1 << 42) == 0);
     }
 }

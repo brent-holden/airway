@@ -2,7 +2,11 @@
 //! Runs the full RTSP/pairing/FairPlay/SETUP exchange against a running
 //! Airway, then streams encrypted H.264 test video and AAC test audio.
 //!
-//!   cargo run --example fake_ipad -- [host] [seconds]
+//!   cargo run --example fake_ipad -- [host] [seconds] [receiver PIN]
+//!
+//! With FAKE_IPAD_VIDEO=1 it then also hands a video over the way the Plex
+//! app does (a second connection with `POST /play`, while still mirroring)
+//! and drives it: position, pause, seek, stop.
 //!
 //! The FairPlay *sender* side isn't available outside Apple, so the client
 //! computes the expected session key with the same FairPlay code (from the
@@ -365,6 +369,13 @@ fn main() -> Result<()> {
         }
     }
     println!("sent {frames} video frames, {apkts} audio packets; got {timing_reqs} timing requests");
+    if std::env::var_os("FAKE_IPAD_VIDEO").is_some() {
+        video_handover(&host, enc)?;
+        // Regression: the handover used to kick this (mirroring) session.
+        let (s, _) = c.req("POST", "/feedback", None, &[])?;
+        assert_eq!(s, 200, "the mirroring session survived the video handover");
+        println!("mirroring session still up after the handover");
+    }
     c.req("TEARDOWN", "rtsp://x/1", None, &[])?;
     venc.set_state(gst::State::Null)?;
     aenc.set_state(gst::State::Null)?;
@@ -372,5 +383,170 @@ fn main() -> Result<()> {
         bail!("receiver never sent timing requests");
     }
     println!("OK");
+    Ok(())
+}
+
+/// Serves `data` over HTTP (with Range requests, for seeking) on a local
+/// port; returns its URL.
+fn serve_file(data: Vec<u8>) -> Result<String> {
+    let l = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let url = format!("http://127.0.0.1:{}/video.mp4", l.local_addr()?.port());
+    let data = std::sync::Arc::new(data);
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            let data = data.clone();
+            std::thread::spawn(move || {
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let mut w = s;
+                let (mut line, mut start) = (String::new(), 0usize);
+                loop {
+                    line.clear();
+                    if r.read_line(&mut line).unwrap_or(0) == 0 {
+                        return;
+                    }
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("range: bytes=") {
+                        start = v.split('-').next().and_then(|n| n.trim().parse().ok()).unwrap_or(0);
+                    }
+                }
+                let start = start.min(data.len());
+                let head = if start > 0 {
+                    format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {start}-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        data.len() - 1, data.len(), data.len() - start
+                    )
+                } else {
+                    format!("HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", data.len())
+                };
+                let _ = w.write_all(head.as_bytes());
+                let _ = w.write_all(&data[start..]);
+            });
+        }
+    });
+    Ok(url)
+}
+
+fn playback_info(v: &mut Rtsp) -> Result<Dictionary> {
+    let (s, b) = v.req("GET", "/playback-info", None, &[])?;
+    assert_eq!(s, 200);
+    Value::from_reader(std::io::Cursor::new(b))?.into_dictionary().context("playback-info dict")
+}
+
+fn real(d: &Dictionary, k: &str) -> f64 {
+    d.get(k).and_then(Value::as_real).unwrap_or(-1.0)
+}
+
+/// Waits (up to `secs`) for playback-info to satisfy `ok`.
+fn wait_for(v: &mut Rtsp, secs: u64, what: &str, ok: impl Fn(&Dictionary) -> bool) -> Result<Dictionary> {
+    let until = Instant::now() + Duration::from_secs(secs);
+    loop {
+        let d = playback_info(v)?;
+        if ok(&d) {
+            return Ok(d);
+        }
+        if Instant::now() > until {
+            bail!("timed out waiting for {what}: {d:?}");
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// An app handing a video over (as Plex does), on new connections while
+/// the mirroring session stays open.
+fn video_handover(host: &str, enc: &str) -> Result<()> {
+    println!("video handover");
+    // A 20 s test video, MP4 with the index first (playable while fetched).
+    let file = std::env::temp_dir().join(format!("airway-fake-video-{}.mp4", std::process::id()));
+    let p = gst::parse::launch(&format!(
+        "videotestsrc num-buffers=600 pattern=smpte ! video/x-raw,width=640,height=360,framerate=30/1 ! \
+         videoconvert ! {enc} ! h264parse ! mp4mux faststart=true ! filesink location={}",
+        file.display()
+    ))?;
+    p.set_state(gst::State::Playing)?;
+    let bus = p.bus().unwrap();
+    match bus.timed_pop_filtered(gst::ClockTime::from_seconds(60), &[gst::MessageType::Eos, gst::MessageType::Error]) {
+        Some(m) if matches!(m.view(), gst::MessageView::Eos(_)) => {}
+        m => bail!("making the test video failed: {m:?}"),
+    }
+    p.set_state(gst::State::Null)?;
+    let url = serve_file(std::fs::read(&file)?)?;
+    let _ = std::fs::remove_file(&file);
+
+    let open = || -> Result<Rtsp> {
+        let s = TcpStream::connect((host, 7000))?;
+        Ok(Rtsp {
+            r: BufReader::new(s.try_clone()?),
+            w: s,
+            cseq: 0,
+            extra: Some("X-Apple-Session-ID: 5a8a3d1f-ac3c-4419-9d5b-49026a14f61c\r\nX-Apple-Device-ID: 0xaabbccddeeff\r\n".into()),
+            last_auth: None,
+        })
+    };
+    let mut v = open()?;
+    let (s, _) = v.req("GET", "/server-info", None, &[])?;
+    assert_eq!(s, 200, "server-info");
+    let mut ev = open()?;
+    let (s, _) = ev.req("POST", "/reverse", None, &[])?;
+    assert_eq!(s, 101, "reverse upgrades to the event channel");
+
+    let body = format!("Content-Location: {url}\r\nStart-Position: 3.0\r\n");
+    let (s, _) = v.req("POST", "/play", Some("text/parameters"), body.as_bytes())?;
+    assert_eq!(s, 200, "play");
+    let mut prop = Dictionary::new();
+    prop.insert("value".into(), Value::Integer(0.into()));
+    let (s, r) = v.req("PUT", "/setProperty?actionAtItemEnd", Some("application/x-apple-binary-plist"), &bplist(prop))?;
+    let r = Value::from_reader(std::io::Cursor::new(r))?;
+    assert_eq!((s, r.as_dictionary().and_then(|d| d.get("errorCode")).and_then(Value::as_signed_integer)), (200, Some(0)));
+    let (s, r) = v.req("POST", "/getProperty?selectedMediaArray", None, &[])?;
+    let r = Value::from_reader(std::io::Cursor::new(r))?;
+    assert_eq!((s, r.as_dictionary().and_then(|d| d.get("errorCode")).and_then(Value::as_signed_integer)), (200, Some(0)));
+    v.req("POST", "/rate?value=1.000000", None, &[])?;
+
+    // Ready, with the real duration (a zero duration made iOS give up), and
+    // started where the phone was (Start-Position).
+    let d = wait_for(&mut v, 15, "ready with a duration", |d| {
+        d.get("readyToPlay").and_then(Value::as_boolean) == Some(true) && (real(d, "duration") - 20.0).abs() < 1.0
+    })?;
+    println!("  playing: duration {:.1}s, position {:.1}s", real(&d, "duration"), real(&d, "position"));
+    wait_for(&mut v, 10, "the start position", |d| real(d, "position") >= 3.0)?;
+    let at = real(&playback_info(&mut v)?, "position");
+    std::thread::sleep(Duration::from_millis(1500));
+    let later = real(&playback_info(&mut v)?, "position");
+    assert!(later > at + 0.5, "position advances while playing ({at} -> {later})");
+
+    // Pause and play.
+    v.req("POST", "/rate?value=0.000000", None, &[])?;
+    let d = playback_info(&mut v)?;
+    assert_eq!(real(&d, "rate"), 0.0, "paused");
+    std::thread::sleep(Duration::from_millis(500));
+    let a = real(&playback_info(&mut v)?, "position");
+    std::thread::sleep(Duration::from_millis(1000));
+    let b = real(&playback_info(&mut v)?, "position");
+    assert!((b - a).abs() < 0.3, "position holds while paused ({a} -> {b})");
+    v.req("POST", "/rate?value=1.000000", None, &[])?;
+    assert_eq!(real(&playback_info(&mut v)?, "rate"), 1.0, "playing again");
+
+    // Seek.
+    v.req("POST", "/scrub?position=14.000000", None, &[])?;
+    wait_for(&mut v, 10, "the seek", |d| real(d, "position") >= 13.5)?;
+    let (s, r) = v.req("GET", "/scrub", None, &[])?;
+    assert!(s == 200 && String::from_utf8_lossy(&r).contains("duration: 20."), "GET /scrub: {}", String::from_utf8_lossy(&r));
+    println!("  pause, play and seek work");
+
+    // The app removing the item stops playback.
+    let mut item = Dictionary::new();
+    item.insert("uuid".into(), Value::String("177BDC5C-7D8B-4B8F-8BC6-69D6BB9A6D01".into()));
+    let mut params = Dictionary::new();
+    params.insert("item".into(), Value::Dictionary(item));
+    let mut action = Dictionary::new();
+    action.insert("type".into(), Value::String("playlistRemove".into()));
+    action.insert("params".into(), Value::Dictionary(params));
+    let (s, _) = v.req("POST", "/action", Some("application/x-apple-binary-plist"), &bplist(action))?;
+    assert_eq!(s, 200);
+    let d = playback_info(&mut v)?;
+    assert_eq!(d.get("readyToPlay").and_then(Value::as_boolean), Some(false), "stopped after playlistRemove");
+    println!("  stopped by playlistRemove");
     Ok(())
 }

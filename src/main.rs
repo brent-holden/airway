@@ -158,12 +158,12 @@ fn main() -> Result<()> {
                         let cfg = Config::load();
                         match video::VideoWindow::open_url(&app, &title, &url, cfg.fullscreen, disconnect) {
                             Ok(w) => {
+                                let _ = reply.send(Some(w.element()));
                                 window = Some((owner, w));
-                                let _ = reply.send(true);
                             }
                             Err(e) => {
                                 log::error!("video window: {e:#}");
-                                let _ = reply.send(false);
+                                let _ = reply.send(None);
                             }
                         }
                     }

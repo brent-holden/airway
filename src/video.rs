@@ -124,6 +124,25 @@ fn media_pipeline(url: &str, kind: MediaKind) -> Result<(gst::Pipeline, Option<g
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum BufferingStep {
+    Pause,
+    Resume,
+}
+
+/// What to do on a buffering message: pause when a playing (or starting)
+/// stream's buffer is nearly empty, resume once it's full again. Between
+/// those it carries on, so a buffer that dips and refills doesn't stutter.
+/// `paused` is whether we paused it for buffering; `playing`/`starting` its
+/// current and pending state (a pause the sender asked for is left alone).
+fn buffering_step(percent: i32, paused: bool, playing: bool, starting: bool) -> Option<BufferingStep> {
+    if paused {
+        return (percent >= 100).then_some(BufferingStep::Resume);
+    }
+    let low = if playing { percent < 10 } else { percent < 100 };
+    (low && (playing || starting)).then_some(BufferingStep::Pause)
+}
+
 /// The mirror window's size and full-screen monitor, kept between sessions
 /// (Wayland doesn't let apps place windows, so not its position).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -218,8 +237,9 @@ impl VideoWindow {
         Ok((w, src))
     }
 
-    /// Plays a stream URL (another Airway mirroring to this computer, via
-    /// `POST /play`) in the same window, with its sound.
+    /// Plays a stream URL (another Airway mirroring to this computer, or an
+    /// app such as Plex handing a video over, via `POST /play`) in the same
+    /// window, with its sound.
     pub fn open_url(
         app: &gtk::Application,
         title: &str,
@@ -228,7 +248,10 @@ impl VideoWindow {
         on_user_close: impl Fn() + 'static,
     ) -> Result<Self> {
         let (sink, paintable) = make_sink()?;
-        let playbin = gst::ElementFactory::make("playbin")
+        // playbin3 brings hlsdemux2, which reads ahead steadily; playbin's
+        // older hlsdemux ran dry between segments of a Plex stream.
+        let factory = if gst::ElementFactory::find("playbin3").is_some() { "playbin3" } else { "playbin" };
+        let playbin = gst::ElementFactory::make(factory)
             .property("uri", url)
             .property("video-sink", &sink)
             .build()
@@ -298,10 +321,34 @@ impl VideoWindow {
     }
 
     /// Logs pipeline errors; reports the end of the stream and errors to `on_end`.
+    /// Pauses a network stream while its buffer refills: without that the
+    /// clock runs on while no data arrives, every frame is late and dropped,
+    /// and the picture freezes (seen with Plex's HLS over the network).
     fn watch(pipeline: &gst::Pipeline, on_end: Option<OnEnd>) -> Result<gst::bus::BusWatchGuard> {
+        let weak = pipeline.downgrade();
+        let paused_for_buffering = Cell::new(false);
         Ok(pipeline.bus().unwrap().add_watch_local(move |_, msg| {
             use gst::MessageView;
             match msg.view() {
+                MessageView::Buffering(b) => {
+                    let Some(p) = weak.upgrade() else { return glib::ControlFlow::Continue };
+                    let percent = b.percent();
+                    let playing = p.current_state() == gst::State::Playing;
+                    let starting = p.pending_state() == gst::State::Playing;
+                    match buffering_step(percent, paused_for_buffering.get(), playing, starting) {
+                        Some(BufferingStep::Pause) => {
+                            log::debug!("buffering ({percent}%): pausing until the stream catches up");
+                            paused_for_buffering.set(true);
+                            let _ = p.set_state(gst::State::Paused);
+                        }
+                        Some(BufferingStep::Resume) => {
+                            log::debug!("buffered: playing again");
+                            paused_for_buffering.set(false);
+                            let _ = p.set_state(gst::State::Playing);
+                        }
+                        None => {}
+                    }
+                }
                 MessageView::Error(e) => {
                     log::warn!("video pipeline error: {} ({:?})", e.error(), e.debug());
                     if let Some(f) = &on_end {
@@ -517,6 +564,11 @@ impl VideoWindow {
         Ok(Self { window: Some(window), picture: Some(picture), frames, pipeline, closing, _bus_watch: bus_watch })
     }
 
+    /// The pipeline, for a caller to query and control from another thread.
+    pub fn element(&self) -> gst::Element {
+        self.pipeline.clone().upcast()
+    }
+
     pub fn close(self) {
         self.closing.set(true);
         let _ = self.pipeline.set_state(gst::State::Null);
@@ -530,5 +582,41 @@ impl VideoWindow {
 impl Drop for VideoWindow {
     fn drop(&mut self) {
         let _ = self.pipeline.set_state(gst::State::Null);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BufferingStep::*, buffering_step};
+
+    /// Regression: Plex's HLS ran dry over and over; ignoring buffering left
+    /// the clock running with no data and the picture froze.
+    #[test]
+    fn pauses_when_nearly_empty_and_resumes_when_full() {
+        assert_eq!(buffering_step(3, false, true, false), Some(Pause));
+        assert_eq!(buffering_step(50, true, false, false), None);
+        assert_eq!(buffering_step(99, true, false, false), None);
+        assert_eq!(buffering_step(100, true, false, false), Some(Resume));
+    }
+
+    #[test]
+    fn keeps_playing_while_something_is_buffered() {
+        for p in [10, 40, 99, 100] {
+            assert_eq!(buffering_step(p, false, true, false), None, "{p}%");
+        }
+    }
+
+    /// Starting up, it waits for a full buffer before playing.
+    #[test]
+    fn waits_for_a_full_buffer_when_starting() {
+        assert_eq!(buffering_step(40, false, false, true), Some(Pause));
+        assert_eq!(buffering_step(100, false, false, true), None);
+    }
+
+    /// Paused by the sender (not starting, not playing): left alone.
+    #[test]
+    fn leaves_a_requested_pause_alone() {
+        assert_eq!(buffering_step(0, false, false, false), None);
+        assert_eq!(buffering_step(100, false, false, false), None);
     }
 }
