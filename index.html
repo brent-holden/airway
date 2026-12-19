@@ -168,6 +168,22 @@
     .caret { flex: none; width: 0; height: 1.05em; align-self: center; background: var(--term-ink); }
     @keyframes blink { 0%, 50% { opacity: .85 } 50.01%, 100% { opacity: 0 } }
 
+    /* Copy button in the terminal bar. Shown only once the script runs, so
+       it is never a dead control. */
+    .copy {
+      display: none; align-items: center; gap: .35rem;
+      padding: .22rem .65rem; border: 0; border-radius: 6px;
+      background: rgba(255, 255, 255, .12); color: inherit;
+      font: inherit; font-size: .8rem; font-weight: 700; cursor: pointer;
+    }
+    .js .copy { display: inline-flex; }
+    .copy:hover { background: rgba(255, 255, 255, .2); color: #fff; }
+    .copy:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+    .copy svg { width: 14px; height: 14px; display: block; }
+    .copy .i-done, .copy.done .i-copy { display: none; }
+    .copy.done .i-done { display: block; }
+    .copy.done { background: rgba(87, 227, 137, .22); color: #8ff0a4; }
+
     .replay-row { display: none; text-align: center; margin-top: 1.1rem; }
     .js .replay-row { display: block; }
     .replay {
@@ -364,9 +380,13 @@
     </div>
 
     <div class="term">
-      <div class="term-head" aria-hidden="true">
-        <span>Terminal</span>
-        <span class="wc"><svg viewBox="0 0 16 16"><use href="#i-close"/></svg></span>
+      <div class="term-head">
+        <span aria-hidden="true">Terminal</span>
+        <button class="copy" type="button" aria-label="Copy the install command">
+          <svg class="i-copy" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="5.2" y="5.2" width="8.6" height="8.6" rx="1.6"/><path d="M10.8 5.2V3.8a1.6 1.6 0 0 0-1.6-1.6H3.8a1.6 1.6 0 0 0-1.6 1.6v5.4a1.6 1.6 0 0 0 1.6 1.6h1.4"/></g></svg>
+          <svg class="i-done" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.8 8.4 6.2 11.6 13.2 4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span class="copy-label" aria-live="polite">Copy</span>
+        </button>
       </div>
       <div class="term-body">
         <span class="prompt">$</span><span class="caret"></span><code class="cmd">flatpak install --user https://brent-holden.github.io/airway/airway.flatpakref</code>
@@ -401,6 +421,49 @@
       demo.classList.add('rewind');
       void demo.offsetWidth; /* forces the reflow that restarts the demo */
       demo.classList.remove('rewind');
+    });
+  })();
+</script>
+<script>
+  (function () {
+    var btn = document.querySelector('.copy');
+    var cmd = document.querySelector('.cmd');
+    if (!btn || !cmd) return;
+    document.documentElement.classList.add('js');
+    var label = btn.querySelector('.copy-label');
+    var timer;
+    function show(ok) {
+      btn.classList.toggle('done', ok);
+      label.textContent = ok ? 'Copied' : 'Press Ctrl+C';
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        btn.classList.remove('done');
+        label.textContent = 'Copy';
+      }, 2000);
+    }
+    /* Older browsers and non-secure pages: select the text and copy it. */
+    function fallback() {
+      var range = document.createRange();
+      range.selectNodeContents(cmd);
+      var sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) {}
+      show(ok);
+    }
+    btn.addEventListener('click', function () {
+      /* Copying before the demo reaches the terminal shows the command now. */
+      cmd.style.animation = 'none';
+      cmd.style.opacity = '1';
+      var caret = document.querySelector('.caret');
+      if (caret) caret.style.display = 'none';
+      var text = cmd.textContent.trim();
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(function () { show(true); }, fallback);
+      } else {
+        fallback();
+      }
     });
   })();
 </script>
