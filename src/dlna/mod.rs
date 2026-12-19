@@ -293,7 +293,7 @@ impl Inner {
         let epoch = p.epoch;
         p.element = None;
         let (kill_tx, kill_rx) = oneshot::channel();
-        self.floor.claim(OWNER, kill_tx);
+        self.floor.claim(OWNER, None, kill_tx);
         let me = self.clone();
         tokio::spawn(async move {
             // Kicked: another client took the screen, or the user clicked

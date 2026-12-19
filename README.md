@@ -4,7 +4,7 @@ AirPlay and Chromecast for your Linux desktop. Airway is an app that lets you:
 
 - **play your desktop audio** on AirPlay speakers, Apple TVs and Chromecasts, one at a time or several at once;
 - **mirror your screen**, or a single window, **to an Apple TV or another computer running Airway**, with sound;
-- **show an iPad or iPhone's screen** on your computer;
+- **show an iPad or iPhone's screen** on your computer, and **play videos from iPhone and iPad apps** such as Plex;
 - **play videos, music and photos from Android apps** on your computer, over DLNA.
 
 Tested with Apple TVs on tvOS 26 and 27, and iOS 27.
@@ -80,6 +80,8 @@ HomePods and Macs on version 27 refuse the older AirPlay that PipeWire uses, so 
 
 **Receiver.** Turn on **Receive on This Computer**, then pick **Airway** under *Screen Mirroring* on your iPad or iPhone. Its screen appears in a window: double-click or press <kbd>F11</kbd> for full screen. The window keeps its size, and full screen opens on the monitor you last used it on. To keep it above other windows, press <kbd>Alt</kbd>+<kbd>Space</kbd> and choose *Always on Top*. The first time a new device tries to play here, Airway asks you in a notification: **Allow** (until Airway quits), **Always allow**, or **Deny**. To require a code on iPads and iPhones instead, set **Settings → Receiver PIN**. **Settings → Ask Before New Devices Play Here** turns the question off, and **Allowed Devices → Forget All** clears the always-allowed list.
 
+**Videos from iPhone and iPad apps.** In an app that plays video, such as Plex, start a video, then pick **Airway** with the AirPlay button: in the app's player, or on the *Now Playing* tile in Control Center. The app hands the video itself to Airway, which plays it in the same window, named after your device; the phone becomes the remote (pause, seek, stop). Do this rather than mirroring your screen: while mirroring, many apps keep their video off the mirrored screen, so you'd hear the sound over a black window. For Plex, Airway asks the server to send the original video instead of converting it, so 4K and HDR films play without stopping to buffer; set Plex's video quality to *Original* (a lower quality still needs converting, which a server may not manage in real time).
+
 **Android.** With the receiver on, Airway is also a DLNA media renderer: Android apps that send to DLNA or UPnP devices list it under the receiver's name. Videos open in the same window as mirroring, photos stay on screen until the app moves on (the next one replaces it in the same window), and music plays without a window. The app controls play, pause, seeking and volume; **Disconnect** in the window stops it.
 
 To play videos, music and photos:
@@ -125,6 +127,8 @@ Airway checks for common problems itself and lists them at the top of the window
 | ⚠️ *The firewall (ufw) may block Airway* (Ubuntu) | Airway can't read ufw's rules. If you've turned ufw on, click **Fix Firewall…**. The warning clears once a TV or Chromecast has streamed from your computer. |
 | An Apple device says *403 Forbidden* | Apple TVs on tvOS 27 only accept paired senders: click one to pair. HomePods and Macs are streamed with AirPlay 2, which needs their access setting at *Anyone on the Same Network* (see *Send audio to* above); with *Only People Sharing This Home* they refuse this computer. |
 | An iPad's mirrored screen is garbled | The RPM needs RPM Fusion's H.264 decoder: `sudo dnf install libavcodec-freeworld`. |
+| A video from an iPhone app is black while mirroring, but its sound plays | The app keeps its video off the mirrored screen. Send the video itself instead: the AirPlay button in the app's player, or on the *Now Playing* tile in Control Center. Apps with protected video (the Apple TV app, Netflix) can't play on Airway either way. |
+| A Plex video keeps pausing to buffer | The Plex server is converting it slower than real time (a 4K HDR film, say). Set Plex's video quality to *Original*, so the server sends the film as it is; Airway asks for that. |
 | The iPad doesn't list Airway | Check that **Receive on This Computer** is on and the iPad is on the same network. |
 | An Apple TV says *Playing* but stays silent | Its sound probably goes to a Bluetooth speaker or headphones (*Settings → Video and Audio → Audio Output* on the TV), which drops the low-latency audio Airway sends. Turn it on under **Settings → Apple TV Audio** in Airway: it then plays through the TV's video player, like mirroring's sound, with a few seconds more delay. |
 | An Android app doesn't list Airway | Check that **Receive on This Computer** is on and the firewall allows the receiver (the top of the window says if not). Some apps only search when opened: reopen the app. |

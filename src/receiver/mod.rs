@@ -56,12 +56,13 @@ pub enum UiRequest {
     /// Close the window if `owner` opened it (None: whatever is open).
     CloseVideo { owner: Option<u64> },
     /// Open the mirror window playing a stream URL (another Airway sending
-    /// its screen); replies whether it started.
+    /// its screen, or an app handing a video over with AirPlay); replies
+    /// with the player (`playbin`) to query and control, None if it failed.
     OpenUrl {
         owner: u64,
         title: String,
         url: String,
-        reply: oneshot::Sender<bool>,
+        reply: oneshot::Sender<Option<gstreamer::Element>>,
     },
     /// Play a URL from a DLNA controller (an Android app): video in the
     /// mirror window, a photo in it, music without a window. Replies with
@@ -149,28 +150,59 @@ pub struct Shared {
     pub pin_clients: Mutex<Option<pin_pairing::Registry>>,
     /// Flipped to true when the receiver is stopped; every connection exits.
     pub shutdown: tokio::sync::watch::Sender<bool>,
+    /// Device names by address, from SETUP or `X-Apple-Client-Name`: an
+    /// iPhone's `POST /play` doesn't name it, but its other connections do.
+    pub names: Mutex<std::collections::HashMap<std::net::IpAddr, String>>,
 }
 
 /// The single "stage" both receivers share (AirPlay sessions and DLNA
 /// playback): whoever claims it kicks the previous holder.
+///
+/// A holder can be several connections from one device (`group`, its
+/// address): an iPhone handing a video over to AirPlay keeps its RTSP
+/// session open and sends `POST /play` on another connection, and kicking
+/// its own session makes it give up.
 #[derive(Default)]
-pub struct Floor(Mutex<Option<(u64, oneshot::Sender<()>)>>);
+pub struct Floor(Mutex<Option<Holder>>);
+
+struct Holder {
+    group: Option<std::net::IpAddr>,
+    members: Vec<(u64, oneshot::Sender<()>)>,
+}
 
 impl Floor {
-    /// Make `id` the holder, kicking any other.
-    pub fn claim(&self, id: u64, kill: oneshot::Sender<()>) {
+    /// Make `id` a holder, kicking any other unless it's from the same
+    /// `group` (None: never shared).
+    pub fn claim(&self, id: u64, group: Option<std::net::IpAddr>, kill: oneshot::Sender<()>) {
         let mut a = self.0.lock().unwrap();
-        if let Some((old, tx)) = a.take()
-            && old != id {
-            log::info!("new client connected; dropping previous session");
-            let _ = tx.send(());
+        if let Some(h) = a.as_mut()
+            && group.is_some()
+            && h.group == group {
+            h.members.retain(|(m, _)| *m != id);
+            h.members.push((id, kill));
+            return;
         }
-        *a = Some((id, kill));
+        if let Some(old) = a.take() {
+            for (m, tx) in old.members {
+                if m != id {
+                    log::info!("new client connected; dropping previous session");
+                    let _ = tx.send(());
+                }
+            }
+        }
+        *a = Some(Holder { group, members: vec![(id, kill)] });
     }
 
+    /// Drop `id`; true when that left the floor free.
     pub fn release(&self, id: u64) -> bool {
         let mut a = self.0.lock().unwrap();
-        if matches!(&*a, Some((h, _)) if *h == id) {
+        let Some(h) = a.as_mut() else { return false };
+        let before = h.members.len();
+        h.members.retain(|(m, _)| *m != id);
+        if h.members.len() == before {
+            return false;
+        }
+        if h.members.is_empty() {
             *a = None;
             true
         } else {
@@ -179,8 +211,10 @@ impl Floor {
     }
 
     pub fn kick(&self) {
-        if let Some((_, tx)) = self.0.lock().unwrap().take() {
-            let _ = tx.send(());
+        if let Some(h) = self.0.lock().unwrap().take() {
+            for (_, tx) in h.members {
+                let _ = tx.send(());
+            }
         }
     }
 
@@ -192,8 +226,9 @@ impl Floor {
 
 impl Shared {
     /// Make `conn_id` the streaming connection, kicking any other.
-    pub fn claim(&self, conn_id: u64, kill: oneshot::Sender<()>) {
-        self.floor.claim(conn_id, kill)
+    /// Connections from the same `device` address share the screen.
+    pub fn claim(&self, conn_id: u64, device: std::net::IpAddr, kill: oneshot::Sender<()>) {
+        self.floor.claim(conn_id, Some(device.to_canonical()), kill)
     }
 
     pub fn release(&self, conn_id: u64) -> bool {
@@ -269,6 +304,7 @@ impl Receiver {
             nonce: Mutex::new(None),
             pin_clients: Mutex::new(settings.pin.as_deref().map(pin_pairing::Registry::load)),
             shutdown: tokio::sync::watch::channel(false).0,
+            names: Mutex::new(Default::default()),
         });
 
         // Without Avahi the receiver still works for anything that knows its
@@ -346,5 +382,90 @@ impl Drop for Receiver {
         let _ = self.shared.shutdown.send(true);
         self.accept_task.abort();
         self.adv_task.abort();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Floor;
+    use std::net::IpAddr;
+    use tokio::sync::oneshot;
+
+    fn ip(s: &str) -> Option<IpAddr> {
+        Some(s.parse().unwrap())
+    }
+
+    /// Regression: an iPhone handing a video over (Plex) keeps its RTSP
+    /// session and sends `POST /play` on a second connection. Kicking its own
+    /// session made it give up within a second.
+    #[test]
+    fn same_device_connections_share_the_floor() {
+        let f = Floor::default();
+        let (a_tx, mut a_rx) = oneshot::channel();
+        let (b_tx, mut b_rx) = oneshot::channel();
+        f.claim(1, ip("fd00::5"), a_tx);
+        f.claim(2, ip("fd00::5"), b_tx);
+        assert!(a_rx.try_recv().is_err(), "the phone's first connection must not be kicked");
+        // Releasing one leaves the floor held by the other.
+        assert!(!f.release(2));
+        assert!(!f.is_free());
+        assert!(b_rx.try_recv().is_err());
+        assert!(f.release(1));
+        assert!(f.is_free());
+    }
+
+    #[test]
+    fn another_device_kicks_every_connection_of_the_holder() {
+        let f = Floor::default();
+        let (a_tx, mut a_rx) = oneshot::channel();
+        let (b_tx, mut b_rx) = oneshot::channel();
+        let (c_tx, mut c_rx) = oneshot::channel();
+        f.claim(1, ip("192.168.0.5"), a_tx);
+        f.claim(2, ip("192.168.0.5"), b_tx);
+        f.claim(3, ip("192.168.0.9"), c_tx);
+        assert!(a_rx.try_recv().is_ok() && b_rx.try_recv().is_ok());
+        assert!(c_rx.try_recv().is_err());
+        // The kicked connections releasing late don't free the new holder's floor.
+        assert!(!f.release(1) && !f.release(2));
+        assert!(!f.is_free());
+    }
+
+    /// DLNA claims without a device: it never shares, and is replaced by
+    /// (and replaces) anyone.
+    #[test]
+    fn ungrouped_claims_never_share() {
+        let f = Floor::default();
+        let (a_tx, mut a_rx) = oneshot::channel();
+        let (b_tx, mut b_rx) = oneshot::channel();
+        f.claim(1, None, a_tx);
+        f.claim(2, None, b_tx);
+        assert!(a_rx.try_recv().is_ok());
+        let (c_tx, _c_rx) = oneshot::channel();
+        f.claim(3, ip("192.168.0.5"), c_tx);
+        assert!(b_rx.try_recv().is_ok());
+    }
+
+    #[test]
+    fn kick_ends_every_connection() {
+        let f = Floor::default();
+        let (a_tx, mut a_rx) = oneshot::channel();
+        let (b_tx, mut b_rx) = oneshot::channel();
+        f.claim(1, ip("fd00::5"), a_tx);
+        f.claim(2, ip("fd00::5"), b_tx);
+        f.kick();
+        assert!(a_rx.try_recv().is_ok() && b_rx.try_recv().is_ok());
+        assert!(f.is_free());
+    }
+
+    /// Reclaiming with the same id (a second SETUP) replaces, not duplicates.
+    #[test]
+    fn reclaim_by_the_same_connection() {
+        let f = Floor::default();
+        let (a_tx, _a_rx) = oneshot::channel();
+        let (b_tx, _b_rx) = oneshot::channel();
+        f.claim(1, ip("fd00::5"), a_tx);
+        f.claim(1, ip("fd00::5"), b_tx);
+        assert!(f.release(1));
+        assert!(f.is_free());
     }
 }

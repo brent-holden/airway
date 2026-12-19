@@ -132,7 +132,7 @@ pub fn rename(app: &gtk::Application, current: &str, on_save: impl Fn(String) + 
         .margin_end(18)
         .build();
     let hint = gtk::Label::builder()
-        .label("This is the name iPads and iPhones show under Screen Mirroring, and Android apps show in their list of devices.")
+        .label("This is the name iPads and iPhones show under Screen Mirroring and AirPlay, and Android apps show in their list of devices.")
         .wrap(true)
         .xalign(0.0)
         .build();

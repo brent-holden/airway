@@ -120,8 +120,13 @@ struct Session {
     authenticated: bool,
     /// In-progress "AirPlay code" pairing.
     pin_srp: Option<super::pin_pairing::PinPairing>,
-    /// Playing a stream URL from `POST /play` (another Airway mirroring).
-    url_play: bool,
+    /// Playing a stream URL from `POST /play` (another Airway mirroring,
+    /// or an app handing a video over): the player, to query and control.
+    url_player: Option<gstreamer::Element>,
+    /// The rate the sender last asked for (`POST /rate`): 1 playing, 0
+    /// paused. Reported back rather than the player's state, which also
+    /// pauses by itself while its buffer refills.
+    url_rate: f64,
     /// The user allowed this device ("Allow this device?").
     admitted: bool,
 }
@@ -139,7 +144,7 @@ impl Session {
         }
     }
     fn stop_url(&mut self) {
-        if std::mem::take(&mut self.url_play) {
+        if self.url_player.take().is_some() {
             let _ = self.shared.ui.try_send(super::UiRequest::CloseVideo { owner: Some(self.id) });
         }
     }
@@ -168,6 +173,9 @@ impl Session {
         let path = req.path.split('?').next().unwrap_or("");
         let path = path.rsplit_once('/').map(|(_, p)| p).unwrap_or(path);
         log::debug!("[{}] {} {}", self.id, req.method, req.path);
+        if let Some(n) = req.header("x-apple-client-name") {
+            self.remember_name(n);
+        }
         Ok(match (req.method.as_str(), path) {
             ("GET", "info") => self.info(req)?,
             ("POST", "pair-setup") => {
@@ -251,14 +259,54 @@ impl Session {
                 self.stop_url();
                 Response::ok()
             }
-            ("GET", "playback-info") => {
+            ("GET", "playback-info") => self.playback_info(),
+            // AirPlay video (an app such as Plex handing its video over).
+            // An empty reply: describing ourselves here (the FairPlay video
+            // feature bit in particular) makes iOS start a FairPlay v2
+            // handshake (`/fp-setup2`) instead of sending `POST /play`.
+            ("GET", "server-info") => Response::ok(),
+            // The event channel back to the sender: accept the upgrade and
+            // keep the connection open (Airway has no events to send).
+            ("POST", "reverse") => Response::status(101, "Switching Protocols")
+                .header("Upgrade", "PTTH/1.0")
+                .header("Connection", "Upgrade"),
+            ("POST", "rate") => {
+                if let (Some(p), Some(rate)) = (&self.url_player, query(&req.path, "value").and_then(|v| v.parse::<f64>().ok())) {
+                    use gstreamer::prelude::*;
+                    self.url_rate = rate;
+                    let _ = p.set_state(if rate > 0.0 { gstreamer::State::Playing } else { gstreamer::State::Paused });
+                }
+                Response::ok()
+            }
+            ("POST", "scrub") => {
+                if let (Some(p), Some(pos)) = (&self.url_player, query(&req.path, "position").and_then(|v| v.parse::<f64>().ok())) {
+                    seek(p, pos);
+                }
+                Response::ok()
+            }
+            ("GET", "scrub") => {
+                let (duration, position) = self.url_player.as_ref().map(times).unwrap_or((None, 0.0));
+                Response::ok().body("text/parameters", format!("duration: {:.6}\nposition: {position:.6}\n", duration.unwrap_or(0.0)).into_bytes())
+            }
+            ("PUT", "setProperty") => {
                 let mut d = Dictionary::new();
-                d.insert("duration".into(), Value::Real(0.0));
-                d.insert("position".into(), Value::Real(0.0));
-                d.insert("rate".into(), Value::Real(if self.url_play { 1.0 } else { 0.0 }));
-                d.insert("readyToPlay".into(), Value::Boolean(self.url_play));
-                d.insert("playbackLikelyToKeepUp".into(), Value::Boolean(self.url_play));
+                d.insert("errorCode".into(), Value::Integer(0.into()));
                 Response::ok().plist(Value::Dictionary(d))
+            }
+            ("POST", "getProperty") => {
+                let mut d = Dictionary::new();
+                d.insert("errorCode".into(), Value::Integer(0.into()));
+                d.insert("value".into(), Value::Array(vec![]));
+                Response::ok().plist(Value::Dictionary(d))
+            }
+            ("POST", "action") => {
+                let kind = Value::from_reader(std::io::Cursor::new(&req.body))
+                    .ok()
+                    .and_then(|v| v.as_dictionary()?.get("type")?.as_string().map(str::to_string));
+                if kind.as_deref() == Some("playlistRemove") {
+                    self.stop_url();
+                }
+                Response::ok()
             }
             (m, p) => {
                 log::debug!("unhandled request {m} {p}");
@@ -290,11 +338,21 @@ impl Session {
             self.authenticated = true;
         }
         let Some(url) = play_url(req) else { bail!("play: no Content-Location") };
+        let url = plex_passthrough(&url, hevc_decoder());
         if !(url.starts_with("http://") || url.starts_with("https://")) {
             log::warn!("play: refusing non-HTTP URL from {}", self.peer.ip().to_canonical());
             return Ok(Response::status(400, "Bad Request"));
         }
-        let name = req.header("x-apple-device-name").map(str::to_string).unwrap_or_else(|| self.peer.ip().to_canonical().to_string());
+        // Another Airway names itself with X-Apple-Device-Name. An iPhone
+        // handing over a video (e.g. from Plex) sends a session id instead,
+        // and named itself on its other connections.
+        let handover = req.header("x-apple-device-name").is_none() && req.header("x-apple-session-id").is_some();
+        let remembered = self.shared.names.lock().unwrap().get(&self.peer.ip().to_canonical()).cloned();
+        let name = req
+            .header("x-apple-device-name")
+            .map(str::to_string)
+            .or(remembered)
+            .unwrap_or_else(|| self.peer.ip().to_canonical().to_string());
         if !self.authenticated && !self.admitted {
             let key = match req.header("x-apple-device-id") {
                 Some(id) => format!("airplay:{}", id.to_ascii_lowercase()),
@@ -310,19 +368,71 @@ impl Session {
         self.stop_url();
         let (tx, rx) = oneshot::channel();
         let title = format!("{name} (AirPlay)");
-        if self.shared.ui.send(super::UiRequest::OpenUrl { owner: self.id, title, url, reply: tx }).await.is_err() || !rx.await.unwrap_or(false) {
+        if self.shared.ui.send(super::UiRequest::OpenUrl { owner: self.id, title, url, reply: tx }).await.is_err() {
             return Ok(Response::status(500, "Internal Server Error"));
         }
-        self.url_play = true;
+        let Some(player) = rx.await.ok().flatten() else {
+            return Ok(Response::status(500, "Internal Server Error"));
+        };
+        if let Some(at) = play_start(req).filter(|s| *s >= 1.0) {
+            seek_when_ready(player.clone(), at);
+        }
+        self.url_player = Some(player);
+        self.url_rate = 1.0;
         if !self.streaming {
             let (kill_tx, kill_rx) = oneshot::channel();
-            self.shared.claim(self.id, kill_tx);
+            self.shared.claim(self.id, self.peer.ip(), kill_tx);
             self.kill_rx = Some(kill_rx);
             self.streaming = true;
-            log::info!("playing the screen of {name} ({})", self.peer.ip().to_canonical());
-            let _ = self.shared.events.send(ReceiverEvent::ClientConnected { what: format!("Mirroring from {name}") });
+            log::info!("playing {} of {name} ({})", if handover { "a video" } else { "the screen" }, self.peer.ip().to_canonical());
+            let what = if handover { format!("Playing a video from {name}") } else { format!("Mirroring from {name}") };
+            let _ = self.shared.events.send(ReceiverEvent::ClientConnected { what });
         }
         Ok(Response::ok())
+    }
+
+    fn remember_name(&self, name: &str) {
+        let name = name.trim();
+        if !name.is_empty() {
+            self.shared.names.lock().unwrap().insert(self.peer.ip().to_canonical(), name.to_string());
+        }
+    }
+
+    /// `GET /playback-info`: where the player is, so the sender's controls
+    /// and progress bar follow it. Another Airway only checks the status.
+    fn playback_info(&self) -> Response {
+        use gstreamer::prelude::*;
+        let mut d = Dictionary::new();
+        let real = |v: f64| Value::Real(v);
+        let Some(p) = &self.url_player else {
+            d.insert("readyToPlay".into(), Value::Boolean(false));
+            d.insert("rate".into(), real(0.0));
+            return Response::ok().plist(Value::Dictionary(d));
+        };
+        let (duration, position) = times(p);
+        let (_, state, _) = p.state(gstreamer::ClockTime::ZERO);
+        let playing = self.url_rate > 0.0;
+        // Ready once it has prerolled (a duration for a video file, or
+        // playing for a live stream).
+        let ready = duration.is_some() || state == gstreamer::State::Playing;
+        let range = |len: f64| {
+            let mut r = Dictionary::new();
+            r.insert("start".into(), real(0.0));
+            r.insert("duration".into(), real(len));
+            Value::Array(vec![Value::Dictionary(r)])
+        };
+        d.insert("duration".into(), real(duration.unwrap_or(0.0)));
+        d.insert("position".into(), real(position));
+        d.insert("rate".into(), real(if playing { 1.0 } else { 0.0 }));
+        d.insert("readyToPlay".into(), Value::Boolean(ready));
+        d.insert("playbackBufferEmpty".into(), Value::Boolean(!ready));
+        d.insert("playbackBufferFull".into(), Value::Boolean(ready));
+        d.insert("playbackLikelyToKeepUp".into(), Value::Boolean(ready));
+        if let Some(len) = duration {
+            d.insert("loadedTimeRanges".into(), range(len));
+            d.insert("seekableTimeRanges".into(), range(len));
+        }
+        Response::ok().plist(Value::Dictionary(d))
     }
 
     /// "AirPlay code" pairing with the PIN from settings.
@@ -406,7 +516,7 @@ impl Session {
 
         let s = &self.shared.settings;
         let u = |n: u64| Value::Integer(n.into());
-        let features = u64::from_str_radix("5A7FFEE6", 16).unwrap();
+        let features = mdns::features();
         d.insert("deviceID".into(), Value::String(self.shared.device_id.clone()));
         d.insert("macAddress".into(), Value::String(self.shared.device_id.clone()));
         d.insert("pk".into(), Value::Data(self.shared.identity.public().to_vec()));
@@ -496,6 +606,9 @@ impl Session {
             let name = root.get("name").and_then(Value::as_string).unwrap_or("iPad").to_string();
             let model = root.get("model").and_then(Value::as_string).unwrap_or("?");
             log::info!("client \"{name}\" ({model}) at {}", self.peer.ip().to_canonical());
+            if root.contains_key("name") {
+                self.remember_name(&name);
+            }
             // Devices that didn't enter the receiver PIN need the user's OK
             // the first time.
             if !self.authenticated && !self.admitted {
@@ -523,7 +636,7 @@ impl Session {
             let timing_rport = root.get("timingPort").and_then(Value::as_unsigned_integer).unwrap_or(0);
             if !self.streaming {
                 let (kill_tx, kill_rx) = oneshot::channel();
-                self.shared.claim(self.id, kill_tx);
+                self.shared.claim(self.id, self.peer.ip(), kill_tx);
                 self.kill_rx = Some(kill_rx);
                 self.streaming = true;
                 let _ = self.shared.events.send(ReceiverEvent::ClientConnected { what: format!("Mirroring from {name}") });
@@ -620,6 +733,100 @@ fn play_url(req: &Request) -> Option<String> {
         .find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case("Content-Location")).map(|(_, v)| v.trim().to_string()))
 }
 
+/// Whether this computer can decode HEVC (H.265) video.
+fn hevc_decoder() -> bool {
+    ["vah265dec", "vaapih265dec", "nvh265dec", "avdec_h265"].iter().any(|n| gstreamer::ElementFactory::find(n).is_some())
+}
+
+/// Lets a Plex server pass a video through instead of converting it.
+///
+/// The Plex app tells its server that an AirPlay receiver only takes H.264
+/// and AAC, with direct streaming off, so a 4K HDR HEVC film is decoded and
+/// re-encoded live; the server can fall behind (seen at a third of real
+/// time), and the picture keeps stopping to buffer. Airway decodes HEVC, so
+/// it adds HEVC to the request and allows direct streaming: the server then
+/// copies the video and only converts the audio. The quality the user chose
+/// in the app still applies (a lower one still needs converting).
+fn plex_passthrough(url: &str, hevc: bool) -> String {
+    let Some((base, query)) = url.split_once('?') else { return url.to_string() };
+    if !base.ends_with("/video/:/transcode/universal/start.m3u8") {
+        return url.to_string();
+    }
+    let parts: Vec<String> = query
+        .split('&')
+        .map(|kv| match kv.split_once('=') {
+            Some(("directStream", _)) => "directStream=1".to_string(),
+            Some(("directStreamAudio", _)) => "directStreamAudio=1".to_string(),
+            Some(("X-Plex-Client-Profile-Extra", v)) if hevc && !v.contains("hevc") => {
+                // add-transcode-target(...videoCodec=h264&...), URL-encoded.
+                format!("X-Plex-Client-Profile-Extra={}", v.replacen("videoCodec%3Dh264%26", "videoCodec%3Dh264%2Chevc%26", 1))
+            }
+            _ => kv.to_string(),
+        })
+        .collect();
+    let out = format!("{base}?{}", parts.join("&"));
+    if out != url {
+        log::info!("Plex: asking the server to pass the video through instead of converting it");
+    }
+    out
+}
+
+/// A query parameter (`/rate?value=1.000000`).
+fn query(path: &str, key: &str) -> Option<String> {
+    path.split_once('?')?.1.split('&').find_map(|kv| {
+        let (k, v) = kv.split_once('=')?;
+        (k == key).then(|| v.to_string())
+    })
+}
+
+/// Where a `POST /play` asks to start, in seconds: `Start-Position-Seconds`,
+/// or `Start-Position` (iOS sends seconds there; very old senders sent a
+/// fraction, which then rounds down to the beginning).
+fn play_start(req: &Request) -> Option<f64> {
+    if let Ok(v) = Value::from_reader(std::io::Cursor::new(&req.body))
+        && let Some(d) = v.as_dictionary() {
+        return ["Start-Position-Seconds", "Start-Position"]
+            .iter()
+            .find_map(|k| d.get(k).and_then(|v| v.as_real().or(v.as_signed_integer().map(|i| i as f64))));
+    }
+    String::from_utf8_lossy(&req.body).lines().find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        matches!(k.trim(), "Start-Position" | "Start-Position-Seconds").then(|| v.trim().parse().ok())?
+    })
+}
+
+/// The player's duration (None until known, or for a live stream) and
+/// position, in seconds.
+fn times(p: &gstreamer::Element) -> (Option<f64>, f64) {
+    use gstreamer::prelude::*;
+    let secs = |t: gstreamer::ClockTime| t.nseconds() as f64 / 1e9;
+    let duration = p.query_duration::<gstreamer::ClockTime>().map(secs).filter(|d| *d > 0.0);
+    let position = p.query_position::<gstreamer::ClockTime>().map(secs).unwrap_or(0.0);
+    (duration, position)
+}
+
+fn seek(p: &gstreamer::Element, secs: f64) {
+    use gstreamer::prelude::*;
+    let t = gstreamer::ClockTime::from_nseconds((secs.max(0.0) * 1e9) as u64);
+    if let Err(e) = p.seek_simple(gstreamer::SeekFlags::FLUSH | gstreamer::SeekFlags::KEY_UNIT, t) {
+        log::debug!("seek to {secs:.1}s failed: {e}");
+    }
+}
+
+/// Seeks to `secs` once the player knows the duration (it can't seek
+/// before it has prerolled).
+fn seek_when_ready(p: gstreamer::Element, secs: f64) {
+    tokio::spawn(async move {
+        for _ in 0..150 {
+            if times(&p).0.is_some() {
+                seek(&p, secs);
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    });
+}
+
 /// RFC 2617 digest check (with or without qop), as AirPlay senders do it.
 pub fn digest_ok(method: &str, auth: &str, password: &str, nonce: &str) -> bool {
     use openssl::hash::{MessageDigest, hash};
@@ -701,7 +908,8 @@ pub async fn serve(shared: Arc<Shared>, sock: TcpStream, peer: SocketAddr, id: u
         kill_rx: None,
         authenticated: false,
         pin_srp: None,
-        url_play: false,
+        url_player: None,
+        url_rate: 1.0,
         admitted: false,
     };
     loop {
@@ -748,6 +956,48 @@ mod tests {
         let mut headers = std::collections::HashMap::new();
         headers.insert("content-type".to_string(), ct.to_string());
         super::Request { method: "POST".into(), path: "/play".into(), protocol: "HTTP/1.1".into(), headers, body }
+    }
+
+    #[test]
+    fn plex_passthrough_rewrites_only_plex_transcodes() {
+        let plex = "https://1-2-3-4.x.plex.direct:32400/video/:/transcode/universal/start.m3u8?X-Plex-Token=T&directPlay=0&directStream=0&directStreamAudio=0&protocol=hls&X-Plex-Client-Profile-Extra=add-transcode-target(type%3DvideoProfile%26context%3Dall%26protocol%3Dhls%26container%3Dmpegts%26videoCodec%3Dh264%26audioCodec%3Daac)&videoResolution=";
+        let out = super::plex_passthrough(plex, true);
+        assert!(out.contains("&directPlay=0&directStream=1&directStreamAudio=1&"));
+        assert!(out.contains("videoCodec%3Dh264%2Chevc%26audioCodec"));
+        assert!(out.contains("X-Plex-Token=T&") && out.ends_with("&videoResolution="));
+        // Without an HEVC decoder only direct streaming is allowed.
+        let out = super::plex_passthrough(plex, false);
+        assert!(out.contains("directStream=1") && out.contains("videoCodec%3Dh264%26audioCodec"));
+        // Already allowing HEVC: left alone apart from direct streaming.
+        let has = plex.replace("videoCodec%3Dh264%26", "videoCodec%3Dh264%2Chevc%2Cav1%26");
+        assert_eq!(super::plex_passthrough(&has, true).matches("hevc").count(), 1);
+        // Anything else is untouched (another Airway's stream, a plain file).
+        for u in ["http://192.168.0.5:8091/abc/live.m3u8", "https://example.test/video/:/transcode/universal/start.m3u8x?directStream=0", "https://example.test/v.mp4"] {
+            assert_eq!(super::plex_passthrough(u, true), u);
+        }
+    }
+
+    /// iOS sends seconds in Start-Position (Plex: where the phone was when
+    /// it handed over); plist senders may use Start-Position-Seconds.
+    #[test]
+    fn play_start_position() {
+        let r = req("text/parameters", b"Content-Location: https://x/v.m3u8\r\nStart-Position: 42.5\r\n".to_vec());
+        assert_eq!(super::play_start(&r), Some(42.5));
+        let mut d = plist::Dictionary::new();
+        d.insert("Content-Location".into(), plist::Value::String("https://x/v.m3u8".into()));
+        d.insert("Start-Position-Seconds".into(), plist::Value::Real(4703.1));
+        let mut buf = Vec::new();
+        plist::Value::Dictionary(d).to_writer_binary(&mut buf).unwrap();
+        assert_eq!(super::play_start(&req("application/x-apple-binary-plist", buf)), Some(4703.1));
+        let r = req("text/parameters", b"Content-Location: https://x/v.m3u8\r\n".to_vec());
+        assert_eq!(super::play_start(&r), None);
+    }
+
+    #[test]
+    fn query_params() {
+        assert_eq!(super::query("/rate?value=1.000000", "value").as_deref(), Some("1.000000"));
+        assert_eq!(super::query("/scrub?position=12.5&x=1", "position").as_deref(), Some("12.5"));
+        assert_eq!(super::query("/rate", "value"), None);
     }
 
     #[test]

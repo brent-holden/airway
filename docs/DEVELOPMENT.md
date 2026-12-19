@@ -48,13 +48,22 @@ Building, packaging, how Airway works inside, and how to test it. For using Airw
 | file | role |
 |---|---|
 | `mdns.rs` | advertises `_airplay._tcp` and `_raop._tcp` through Avahi |
-| `rtsp.rs` | `/info`, `/pair-setup`, `/pair-verify`, `/fp-setup`, `SETUP`, `TEARDOWN`, volume, etc.; RFC 2617 Digest for senders that use a password instead of the PIN |
+| `rtsp.rs` | `/info`, `/pair-setup`, `/pair-verify`, `/fp-setup`, `SETUP`, `TEARDOWN`, volume, etc.; RFC 2617 Digest for senders that use a password instead of the PIN; AirPlay video (`/play`, `/playback-info`, `/rate`, `/scrub`, …) |
 | `pairing.rs` | legacy pairing: persistent Ed25519 identity, X25519 exchange, AES-CTR-wrapped signatures |
 | `pin_pairing.rs` | receiver PIN: Apple's "AirPlay code" pairing (SRP-6a 2048-bit, then an AES-GCM key exchange) |
 | `fairplay.rs` | FFI to the vendored FairPlay SAP code, which unwraps the session AES key |
 | `mirror.rs` | the 128-byte-framed, AES-CTR-encrypted video stream; converts AVCC to Annex-B H.264 for GStreamer |
 | `audio.rs` | RTP audio with AES-CBC payloads (AAC-ELD while mirroring, ALAC or AAC for audio-only) |
 | `ntp.rs` | the timing requests iOS expects during a session |
+
+**AirPlay video from apps** (`src/receiver/rtsp.rs`). Feature bits 0 (video) and 4 (HLS) make an app such as Plex hand its video over instead of only mirroring the screen (which it blacks out). The phone keeps its RTSP session (SETUP/RECORD) and, on other connections, asks `GET /server-info`, opens the event channel (`POST /reverse`, answered `101 Switching Protocols`), then sends `POST /play` with the stream URL and `Start-Position` (seconds), `setProperty`/`getProperty`, and polls `GET /playback-info`. Details that matter:
+
+- Connections from one device share the `Floor` (grouped by address), so the `/play` connection doesn't kick the phone's own RTSP session; the phone gives up when that session ends.
+- `/playback-info` reports the player's real duration, position and loaded/seekable ranges, and the rate the sender last asked for; a zero duration made iOS stop. `/rate` pauses and plays, `/scrub` seeks, `/action` `playlistRemove` and `/stop` end playback.
+- `/server-info` gets an empty reply: describing the receiver there (the FairPlay video bit in particular) makes iOS start a FairPlay v2 handshake (`/fp-setup2`) instead of sending `/play`.
+- `/play` doesn't name the device, so the window title comes from the name its RTSP session gave in SETUP (or `X-Apple-Client-Name`), kept per address in `Shared::names`.
+- Plex asks its server for H.264/AAC with direct streaming off, so the server re-encodes; a 4K HDR HEVC film came at a third of real time. When an HEVC decoder is installed, Airway adds HEVC to the request's transcode target and allows direct streaming (`plex_passthrough`): the server copies the video and converts only the audio.
+- The URL plays with `playbin3`, whose `hlsdemux2` reads ahead steadily (playbin's `hlsdemux` ran dry between Plex's segments), and the window pauses while the buffer refills (`buffering_step`): without that the clock runs on, every frame is late, and the picture freezes. GTK converts HDR to the display.
 
 **Reconnecting** (`controller/reconnect.rs`). A destination that drops out by itself (a Cast session ending for a reason other than another sender or the device's own stop button, an Apple TV session dying, a device leaving the network, a video-player session ending) is noted; every tick, those back on the network are retried after 5, 10, 20, 40, 60 and 60 s, for up to 10 minutes. A Chromecast counts as back once it plays again. Picking or stopping speakers, or starting mirroring, cancels it.
 
@@ -89,6 +98,7 @@ cargo clippy --all-targets -- -D warnings          # lint, as CI runs it
 cargo run --example receiver_harness -- 30 &      # the receiver alone, headless (AIRWAY_HARNESS_IFACE=lo beside a running Airway)
 cargo run --example fake_ipad -- 127.0.0.1 10      # end-to-end against a running Airway (or the harness)
 cargo run --example fake_ipad -- 127.0.0.1 10 1234 # ... with a receiver PIN
+FAKE_IPAD_VIDEO=1 cargo run --example fake_ipad -- 127.0.0.1 5  # ... then hands a video over like Plex and drives it
 cargo run --example route_test -- <sinkA> <sinkB>  # audio routing using two local sinks
 cargo run --example cast_test -- "Living Room speaker" 15  # live Cast session to a named device
 cargo run --example multizone -- "Group name"      # members of a Cast speaker group
@@ -107,6 +117,6 @@ scripts/readme-screenshot.sh                       # remakes docs/screenshot.png
 cargo run --example mpris_test                     # the media-controls player (use dbus-run-session -- … for a private bus)
 ```
 
-**CI** (`.github/workflows/ci.yml`, Ubuntu 26.04 with its Rust 1.93) runs on every push: build, clippy with warnings as errors, the unit tests, `dlna_test`, `mpris_test` on a private session bus, and `fake_ipad` against `receiver_harness` with and without a receiver PIN. Releases are only built from commits CI passed.
+**CI** (`.github/workflows/ci.yml`, Ubuntu 26.04 with its Rust 1.93) runs on every push: build, clippy with warnings as errors, the unit tests, `dlna_test`, `mpris_test` on a private session bus, and `fake_ipad` against `receiver_harness` with and without a receiver PIN (the first run also hands a video over and checks the window is named after the device). Releases are only built from commits CI passed.
 
-`fake_ipad` acts like an iPad: it runs the RTSP, pairing and FairPlay handshake, does SETUP, streams encrypted H.264 test video and AAC audio, and answers timing requests. Its one shortcut: there's no FairPlay *sender* outside Apple devices, so it derives the expected session key with the same FairPlay code instead of producing a genuine Apple `ekey`.
+`fake_ipad` acts like an iPad: it runs the RTSP, pairing and FairPlay handshake, does SETUP, streams encrypted H.264 test video and AAC audio, and answers timing requests. With `FAKE_IPAD_VIDEO=1` it then, while still mirroring, serves a test MP4 and hands it over like the Plex app: `/server-info`, `/reverse`, `/play` with a start position, `setProperty`/`getProperty`, then checks duration, position, pause, seek and `playlistRemove` through `/playback-info`, and that its mirroring session survived. Its one shortcut: there's no FairPlay *sender* outside Apple devices, so it derives the expected session key with the same FairPlay code instead of producing a genuine Apple `ekey`.

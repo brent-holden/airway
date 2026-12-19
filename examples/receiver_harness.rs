@@ -23,11 +23,13 @@ async fn main() -> anyhow::Result<()> {
     let f = frames.clone();
     // Stands in for the GTK side: video goes to a fakesink, counted.
     std::thread::spawn(move || {
-        let mut current: Option<gst::Pipeline> = None;
+        // The open "window" and who opened it; CloseVideo only closes its
+        // owner's, as in the app.
+        let mut current: Option<(u64, gst::Pipeline)> = None;
         while let Ok(req) = ui_rx.recv_blocking() {
             match req {
-                UiRequest::OpenVideo { reply, .. } => {
-                    if let Some(p) = current.take() {
+                UiRequest::OpenVideo { owner, reply, .. } => {
+                    if let Some((_, p)) = current.take() {
                         let _ = p.set_state(gst::State::Null);
                     }
                     let pipeline = gst::Pipeline::default();
@@ -46,16 +48,33 @@ async fn main() -> anyhow::Result<()> {
                         gst::PadProbeReturn::Ok
                     });
                     pipeline.set_state(gst::State::Playing).unwrap();
-                    current = Some(pipeline);
+                    current = Some((owner, pipeline));
                     let _ = reply.send(Some(src));
                 }
-                UiRequest::CloseVideo { .. } => {
-                    if let Some(p) = current.take() {
+                UiRequest::CloseVideo { owner } => {
+                    let mine = owner.is_none() || current.as_ref().map(|(o, _)| *o) == owner;
+                    if mine && let Some((_, p)) = current.take() {
                         let _ = p.set_state(gst::State::Null);
                     }
                 }
-                UiRequest::OpenUrl { reply, .. } => {
-                    let _ = reply.send(false);
+                UiRequest::OpenUrl { owner, title, url, reply } => {
+                    // A headless player, so url_mirror_test and fake_ipad's
+                    // video handover can run against the harness.
+                    if let Some((_, p)) = current.take() {
+                        let _ = p.set_state(gst::State::Null);
+                    }
+                    let fake = |name: &str| gst::ElementFactory::make("fakesink").name(name).property("sync", true).build().unwrap();
+                    let playbin = gst::ElementFactory::make("playbin3")
+                        .property("uri", &url)
+                        .property("video-sink", fake("v"))
+                        .property("audio-sink", fake("a"))
+                        .build()
+                        .unwrap();
+                    let pipeline = playbin.clone().downcast::<gst::Pipeline>().unwrap();
+                    println!("playing URL {url} in window \"{title}\"");
+                    let _ = pipeline.set_state(gst::State::Playing);
+                    current = Some((owner, pipeline));
+                    let _ = reply.send(Some(playbin));
                 }
                 _ => {}
             }

@@ -12,7 +12,7 @@
       <li>Send desktop audio to Chromecast, Google/Nest speakers and speaker groups</li>
       <li>Play to several speakers at once, mixing AirPlay and Chromecast</li>
       <li>Mirror your screen or a single window to an Apple TV or another computer running Airway, with sound</li>
-      <li>Act as an AirPlay screen-mirroring receiver for iPad and iPhone</li>
+      <li>Act as an AirPlay receiver for iPad and iPhone: show their screen, or play videos their apps (such as Plex) send</li>
       <li>Play videos, music and photos from Android apps over DLNA</li>
     </ul>
   </description>
