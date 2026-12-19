@@ -70,15 +70,9 @@ RuntimeRepo=https://dl.flathub.org/repo/flathub.flatpakrepo
 IsRuntime=false
 GPGKey=$KEYDATA
 EOF
-cat > "$PAGES/index.html" <<EOF
-<!doctype html>
-<meta charset="utf-8">
-<title>Airway Flatpak repository</title>
-<h1>Airway Flatpak repository</h1>
-<p>Install Airway $VERSION and get updates through <code>flatpak update</code> or GNOME Software:</p>
-<pre>flatpak install --user $URL/airway.flatpakref</pre>
-<p>See the <a href="https://github.com/brent-holden/airway">README</a>.</p>
-EOF
+# The landing page is edited in the source tree; the Flatpak repo files
+# are generated next to it.
+cp "$PWD/site/index.html" "$PAGES/index.html"
 touch "$PAGES/.nojekyll"   # serve files as they are (Jekyll would hide some)
 
 echo "==> Pushing gh-pages"
