@@ -165,8 +165,6 @@
     }
     .prompt { color: #a78bfa; font-weight: 700; flex: none; }
     .cmd { user-select: all; flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 4px; }
-    .caret { flex: none; width: 0; height: 1.05em; align-self: center; background: var(--term-ink); }
-    @keyframes blink { 0%, 50% { opacity: .85 } 50.01%, 100% { opacity: 0 } }
 
     /* Copy button in the terminal bar. Shown only once the script runs, so
        it is never a dead control. */
@@ -242,15 +240,10 @@
     @keyframes vol-knob { 0%, 52% { left: 0 } 64%, 100% { left: 35% } }
 
     .cmd { animation: land var(--t) linear forwards; }
-    .caret { animation: blink 1.1s steps(1, end) infinite, shift var(--t) linear forwards; }
     @keyframes land {
-      0%, 72% { opacity: 0; background: transparent; }
-      74% { opacity: 1; background: color-mix(in srgb, #a78bfa 45%, transparent); }
-      86%, 100% { opacity: 1; background: transparent; }
-    }
-    @keyframes shift {
-      0%, 72% { opacity: 1; width: 8px; margin-right: .3rem; }
-      74%, 100% { opacity: 0; width: 0; margin-right: 0; }
+      0%, 72% { background: transparent; }
+      74% { background: color-mix(in srgb, #a78bfa 45%, transparent); }
+      86%, 100% { background: transparent; }
     }
     .demo.rewind, .demo.rewind * { animation: none !important; }
 
@@ -271,8 +264,6 @@
     }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { animation: none !important; transition: none !important; }
-      .cmd { opacity: 1; }
-      .caret { display: none; }
       .js .replay-row { display: none; }
     }
   </style>
@@ -389,7 +380,7 @@
         </button>
       </div>
       <div class="term-body">
-        <span class="prompt">$</span><span class="caret"></span><code class="cmd">flatpak install --user https://brent-holden.github.io/airway/airway.flatpakref</code>
+        <span class="prompt">$</span><code class="cmd">flatpak install --user https://brent-holden.github.io/airway/airway.flatpakref</code>
       </div>
     </div>
 
@@ -453,11 +444,6 @@
       show(ok);
     }
     btn.addEventListener('click', function () {
-      /* Copying before the demo reaches the terminal shows the command now. */
-      cmd.style.animation = 'none';
-      cmd.style.opacity = '1';
-      var caret = document.querySelector('.caret');
-      if (caret) caret.style.display = 'none';
       var text = cmd.textContent.trim();
       if (navigator.clipboard && window.isSecureContext) {
         navigator.clipboard.writeText(text).then(function () { show(true); }, fallback);
