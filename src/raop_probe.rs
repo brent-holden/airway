@@ -117,7 +117,7 @@ async fn probe_inner(ip: IpAddr, port: u16, password: Option<&str>) -> Access {
     let session = u32::from_be_bytes(sid);
     let url = format!("rtsp://{local}/{session}");
     let common = |cseq: u32| {
-        format!("CSeq: {cseq}\r\nUser-Agent: Airway/{}\r\nClient-Instance: 00000000{session:08X}\r\n", env!("CARGO_PKG_VERSION"))
+        format!("CSeq: {cseq}\r\nUser-Agent: Airway/{}\r\nClient-Instance: 00000000{session:08X}\r\n", crate::VERSION)
     };
     // Password-protected speakers challenge the very first request.
     let mut auth_for: Option<String> = None; // the challenge, once seen

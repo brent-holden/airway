@@ -312,7 +312,7 @@ pub fn device_description(name: &str, uuid: &str) -> String {
          <serviceList>{}{}{}</serviceList>\
          </device></root>",
         escape(name),
-        env!("CARGO_PKG_VERSION"),
+        crate::VERSION,
         service(AVT, "AVTransport", "AVTransport"),
         service(RCS, "RenderingControl", "RenderingControl"),
         service(CMS, "ConnectionManager", "ConnectionManager"),

@@ -954,7 +954,7 @@ async fn serve(inner: Arc<Inner>, sock: TcpStream, peer: SocketAddr) {
             || req.headers.get("connection").is_some_and(|c| c.eq_ignore_ascii_case("close"));
         let mut out = format!(
             "HTTP/1.1 {status} {reason}\r\nServer: Linux/1.0 UPnP/1.0 Airway/{}\r\nContent-Length: {}\r\n",
-            env!("CARGO_PKG_VERSION"),
+            crate::VERSION,
             body.len()
         );
         for (k, v) in &headers {

@@ -103,7 +103,7 @@ fn matching(uuid: &str, st: &str) -> Vec<(String, String)> {
 }
 
 fn server_header() -> String {
-    format!("Linux/1.0 UPnP/1.0 Airway/{}", env!("CARGO_PKG_VERSION"))
+    format!("Linux/1.0 UPnP/1.0 Airway/{}", crate::VERSION)
 }
 
 fn location(ip: IpAddr, port: u16) -> String {

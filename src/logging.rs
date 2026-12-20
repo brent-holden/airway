@@ -71,7 +71,7 @@ pub fn set_detailed(on: bool) {
         let _ = std::fs::create_dir_all(path.parent().unwrap());
         match File::create(&path) {
             Ok(mut file) => {
-                let head = format!("Airway {} detailed log\n", env!("CARGO_PKG_VERSION"));
+                let head = format!("Airway {} detailed log\n", crate::VERSION);
                 let _ = file.write_all(head.as_bytes());
                 *f = Some((file, head.len() as u64));
             }

@@ -21,6 +21,11 @@ async fn main() -> anyhow::Result<()> {
     let (ui_tx, ui_rx) = async_channel::unbounded::<UiRequest>();
     let frames = Arc::new(AtomicU64::new(0));
     let f = frames.clone();
+    // How many mirror windows opened, and the frame count when the last one
+    // did (to check a reopened window gets frames).
+    let opens = Arc::new(AtomicU64::new(0));
+    let last_open_at = Arc::new(AtomicU64::new(0));
+    let (o, lo) = (opens.clone(), last_open_at.clone());
     // Stands in for the GTK side: video goes to a fakesink, counted.
     std::thread::spawn(move || {
         // The open "window" and who opened it; CloseVideo only closes its
@@ -28,7 +33,9 @@ async fn main() -> anyhow::Result<()> {
         let mut current: Option<(u64, gst::Pipeline)> = None;
         while let Ok(req) = ui_rx.recv_blocking() {
             match req {
-                UiRequest::OpenVideo { owner, reply, .. } => {
+                UiRequest::OpenVideo { owner, title, reply } => {
+                    o.fetch_add(1, Ordering::Relaxed);
+                    lo.store(f.load(Ordering::Relaxed), Ordering::Relaxed);
                     if let Some((_, p)) = current.take() {
                         let _ = p.set_state(gst::State::Null);
                     }
@@ -48,6 +55,7 @@ async fn main() -> anyhow::Result<()> {
                         gst::PadProbeReturn::Ok
                     });
                     pipeline.set_state(gst::State::Playing).unwrap();
+                    println!("mirror window \"{title}\" opened for connection {owner}");
                     current = Some((owner, pipeline));
                     let _ = reply.send(Some(src));
                 }
@@ -57,7 +65,7 @@ async fn main() -> anyhow::Result<()> {
                         let _ = p.set_state(gst::State::Null);
                     }
                 }
-                UiRequest::OpenUrl { owner, title, url, reply } => {
+                UiRequest::OpenUrl { owner, title, url, failed, reply } => {
                     // A headless player, so url_mirror_test and fake_ipad's
                     // video handover can run against the harness.
                     if let Some((_, p)) = current.take() {
@@ -71,6 +79,23 @@ async fn main() -> anyhow::Result<()> {
                         .build()
                         .unwrap();
                     let pipeline = playbin.clone().downcast::<gst::Pipeline>().unwrap();
+                    // Like the app's window: report a stream that fails
+                    // before its first frame, so the session reopens it.
+                    let shown = Arc::new(AtomicU64::new(0));
+                    let s2 = shown.clone();
+                    let vsink = playbin.property::<gst::Element>("video-sink");
+                    vsink.static_pad("sink").unwrap().add_probe(gst::PadProbeType::BUFFER, move |_, _| {
+                        s2.fetch_add(1, Ordering::Relaxed);
+                        gst::PadProbeReturn::Ok
+                    });
+                    pipeline.bus().unwrap().set_sync_handler(move |_, msg| {
+                        if let gst::MessageView::Error(e) = msg.view()
+                            && shown.load(Ordering::Relaxed) == 0
+                            && !failed.swap(true, Ordering::Relaxed) {
+                            println!("URL failed before its first frame: {}", e.error());
+                        }
+                        gst::BusSyncReply::Pass
+                    });
                     println!("playing URL {url} in window \"{title}\"");
                     let _ = pipeline.set_state(gst::State::Playing);
                     current = Some((owner, pipeline));
@@ -115,6 +140,15 @@ async fn main() -> anyhow::Result<()> {
     // AIRWAY_HARNESS_EXPECT_FRAMES=1: fail when no video got through.
     if std::env::var("AIRWAY_HARNESS_EXPECT_FRAMES").is_ok() && n == 0 {
         anyhow::bail!("no video frames reached the receiver's output");
+    }
+    // AIRWAY_HARNESS_EXPECT_REOPEN=1: the mirror window came back after a
+    // handed-over video, and showed the mirrored screen again.
+    if std::env::var("AIRWAY_HARNESS_EXPECT_REOPEN").is_ok() {
+        let (opened, since) = (opens.load(Ordering::Relaxed), n - last_open_at.load(Ordering::Relaxed));
+        println!("mirror windows opened: {opened}; frames in the last: {since}");
+        if opened < 2 || since == 0 {
+            anyhow::bail!("the mirror window didn't come back after the video");
+        }
     }
     Ok(())
 }
