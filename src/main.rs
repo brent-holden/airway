@@ -72,7 +72,7 @@ fn main() -> Result<()> {
         None | Some("--background") => {}
         Some("speakers") => return rt.block_on(print_speakers()),
         Some("--version") => {
-            println!("airway {}", env!("CARGO_PKG_VERSION"));
+            println!("airway {}", airway::VERSION);
             return Ok(());
         }
         Some(_) => {
@@ -153,10 +153,10 @@ fn main() -> Result<()> {
                             }
                         }
                     }
-                    UiRequest::OpenUrl { owner, title, url, reply } => {
+                    UiRequest::OpenUrl { owner, title, url, failed, reply } => {
                         close(&mut window);
                         let cfg = Config::load();
-                        match video::VideoWindow::open_url(&app, &title, &url, cfg.fullscreen, disconnect) {
+                        match video::VideoWindow::open_url(&app, &title, &url, cfg.fullscreen, failed, disconnect) {
                             Ok(w) => {
                                 let _ = reply.send(Some(w.element()));
                                 window = Some((owner, w));

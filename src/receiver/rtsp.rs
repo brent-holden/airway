@@ -127,6 +127,8 @@ struct Session {
     /// paused. Reported back rather than the player's state, which also
     /// pauses by itself while its buffer refills.
     url_rate: f64,
+    /// What `url_player` plays, to open it again if it fails at the start.
+    url_source: Option<UrlSource>,
     /// The user allowed this device ("Allow this device?").
     admitted: bool,
 }
@@ -143,8 +145,19 @@ impl Session {
             t.abort();
         }
     }
+    fn set_video(&self, playing: bool) {
+        let mut v = self.shared.videos.lock().unwrap();
+        let ip = self.peer.ip().to_canonical();
+        if playing {
+            v.insert(ip);
+        } else {
+            v.remove(&ip);
+        }
+    }
     fn stop_url(&mut self) {
+        self.url_source = None;
         if self.url_player.take().is_some() {
+            self.set_video(false);
             let _ = self.shared.ui.try_send(super::UiRequest::CloseVideo { owner: Some(self.id) });
         }
     }
@@ -173,6 +186,7 @@ impl Session {
         let path = req.path.split('?').next().unwrap_or("");
         let path = path.rsplit_once('/').map(|(_, p)| p).unwrap_or(path);
         log::debug!("[{}] {} {}", self.id, req.method, req.path);
+        self.retry_failed_stream().await;
         if let Some(n) = req.header("x-apple-client-name") {
             self.remember_name(n);
         }
@@ -347,12 +361,7 @@ impl Session {
         // handing over a video (e.g. from Plex) sends a session id instead,
         // and named itself on its other connections.
         let handover = req.header("x-apple-device-name").is_none() && req.header("x-apple-session-id").is_some();
-        let remembered = self.shared.names.lock().unwrap().get(&self.peer.ip().to_canonical()).cloned();
-        let name = req
-            .header("x-apple-device-name")
-            .map(str::to_string)
-            .or(remembered)
-            .unwrap_or_else(|| self.peer.ip().to_canonical().to_string());
+        let name = req.header("x-apple-device-name").map(str::to_string).unwrap_or_else(|| self.device_name());
         if !self.authenticated && !self.admitted {
             let key = match req.header("x-apple-device-id") {
                 Some(id) => format!("airplay:{}", id.to_ascii_lowercase()),
@@ -366,18 +375,22 @@ impl Session {
         }
         self.stop_mirror();
         self.stop_url();
-        let (tx, rx) = oneshot::channel();
-        let title = format!("{name} (AirPlay)");
-        if self.shared.ui.send(super::UiRequest::OpenUrl { owner: self.id, title, url, reply: tx }).await.is_err() {
-            return Ok(Response::status(500, "Internal Server Error"));
-        }
-        let Some(player) = rx.await.ok().flatten() else {
+        let source = UrlSource {
+            url,
+            title: window_title(&name),
+            start: play_start(req).filter(|s| *s >= 1.0),
+            failed: Default::default(),
+            attempts: 0,
+        };
+        // Before the window changes hands: a mirror stream from this device
+        // then knows its window was taken by the video and keeps going.
+        self.set_video(true);
+        let Some(player) = Self::open_player(self.shared.clone(), self.id, &source).await else {
+            self.set_video(false);
             return Ok(Response::status(500, "Internal Server Error"));
         };
-        if let Some(at) = play_start(req).filter(|s| *s >= 1.0) {
-            seek_when_ready(player.clone(), at);
-        }
         self.url_player = Some(player);
+        self.url_source = Some(source);
         self.url_rate = 1.0;
         if !self.streaming {
             let (kill_tx, kill_rx) = oneshot::channel();
@@ -389,6 +402,13 @@ impl Session {
             let _ = self.shared.events.send(ReceiverEvent::ClientConnected { what });
         }
         Ok(Response::ok())
+    }
+
+    /// The connecting device's name (from its SETUP or `X-Apple-Client-Name`,
+    /// on this or another of its connections), else its address.
+    fn device_name(&self) -> String {
+        let ip = self.peer.ip().to_canonical();
+        self.shared.names.lock().unwrap().get(&ip).cloned().unwrap_or_else(|| ip.to_string())
     }
 
     fn remember_name(&self, name: &str) {
@@ -433,6 +453,51 @@ impl Session {
             d.insert("seekableTimeRanges".into(), range(len));
         }
         Response::ok().plist(Value::Dictionary(d))
+    }
+
+    /// Opens `source` in the receiver window; returns the player. (Takes
+    /// what it needs rather than `&self`, which isn't Sync across `await`.)
+    async fn open_player(shared: Arc<Shared>, owner: u64, source: &UrlSource) -> Option<gstreamer::Element> {
+        let (tx, rx) = oneshot::channel();
+        source.failed.store(false, std::sync::atomic::Ordering::Relaxed);
+        let req = super::UiRequest::OpenUrl {
+            owner,
+            title: source.title.clone(),
+            url: source.url.clone(),
+            failed: source.failed.clone(),
+            reply: tx,
+        };
+        shared.ui.send(req).await.ok()?;
+        let player = rx.await.ok().flatten()?;
+        if let Some(at) = source.start {
+            seek_when_ready(player.clone(), at);
+        }
+        Some(player)
+    }
+
+    /// The stream failed before showing anything (a Plex server only
+    /// starting it when the video is handed over): open it again in a new
+    /// player, a few times. Checked on each request, which the sender makes
+    /// every second while a video plays (`/playback-info`).
+    async fn retry_failed_stream(&mut self) {
+        let Some(source) = self.url_source.as_mut() else { return };
+        if !source.failed.load(std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        if source.attempts >= URL_RETRIES {
+            return;
+        }
+        source.attempts += 1;
+        log::info!("opening the stream again ({}/{URL_RETRIES})", source.attempts);
+        let source = self.url_source.take().unwrap();
+        if let Some(p) = Self::open_player(self.shared.clone(), self.id, &source).await {
+            if self.url_rate == 0.0 {
+                use gstreamer::prelude::*;
+                let _ = p.set_state(gstreamer::State::Paused);
+            }
+            self.url_player = Some(p);
+        }
+        self.url_source = Some(source);
     }
 
     /// "AirPlay code" pairing with the PIN from settings.
@@ -530,7 +595,7 @@ impl Session {
         d.insert("keepAliveSendStatsAsBody".into(), Value::Boolean(true));
         d.insert("model".into(), Value::String(mdns::MODEL.into()));
         // Lets another Airway tell this receiver from a real Apple TV.
-        d.insert("airway".into(), Value::String(env!("CARGO_PKG_VERSION").into()));
+        d.insert("airway".into(), Value::String(crate::VERSION.into()));
         if req.header("cseq").is_none() {
             return Ok(Response::ok().plist(Value::Dictionary(d)));
         }
@@ -665,7 +730,8 @@ impl Session {
                             .and_then(|v| v.as_unsigned_integer().or(v.as_signed_integer().map(|i| i as u64)))
                             .context("streamConnectionID")?;
                         self.stop_mirror();
-                        let title = format!("{} — AirPlay", self.shared.settings.name);
+                        // Named after the device mirroring, so it's obvious what's playing.
+                        let title = window_title(&self.device_name());
                         self.mirror = Some(tokio::spawn(mirror::run(self.shared.clone(), self.id, key, scid, title)));
                         r.insert("type".into(), Value::Integer(110u64.into()));
                         r.insert("dataPort".into(), Value::Integer((MIRROR_PORT as u64).into()));
@@ -731,6 +797,25 @@ fn play_url(req: &Request) -> Option<String> {
     String::from_utf8_lossy(&req.body)
         .lines()
         .find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case("Content-Location")).map(|(_, v)| v.trim().to_string()))
+}
+
+/// A stream URL being played (`POST /play`), kept to open it again.
+struct UrlSource {
+    url: String,
+    title: String,
+    /// Where to start, in seconds.
+    start: Option<f64>,
+    /// Set by the window when the stream fails before its first frame.
+    failed: Arc<std::sync::atomic::AtomicBool>,
+    attempts: u32,
+}
+
+/// How many times a stream that fails before its first frame is reopened.
+const URL_RETRIES: u32 = 3;
+
+/// The receiver window's title: the device playing there.
+fn window_title(device: &str) -> String {
+    format!("{device} (AirPlay)")
 }
 
 /// Whether this computer can decode HEVC (H.265) video.
@@ -910,6 +995,7 @@ pub async fn serve(shared: Arc<Shared>, sock: TcpStream, peer: SocketAddr, id: u
         pin_srp: None,
         url_player: None,
         url_rate: 1.0,
+        url_source: None,
         admitted: false,
     };
     loop {

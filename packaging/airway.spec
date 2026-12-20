@@ -95,6 +95,8 @@ offers to open its ports for your local network ("airway-firewall enable").
 %cargo_prep -v vendor
 
 %build
+# A release: the version shown is %{version}, not %{version}-dev.
+export AIRWAY_RELEASE=1
 %cargo_build
 %{cargo_license_summary}
 %{cargo_license} > LICENSE.dependencies

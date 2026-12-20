@@ -62,6 +62,9 @@ pub enum UiRequest {
         owner: u64,
         title: String,
         url: String,
+        /// Set when the stream fails before showing a frame (the session
+        /// then opens it again).
+        failed: Arc<std::sync::atomic::AtomicBool>,
         reply: oneshot::Sender<Option<gstreamer::Element>>,
     },
     /// Play a URL from a DLNA controller (an Android app): video in the
@@ -153,6 +156,9 @@ pub struct Shared {
     /// Device names by address, from SETUP or `X-Apple-Client-Name`: an
     /// iPhone's `POST /play` doesn't name it, but its other connections do.
     pub names: Mutex<std::collections::HashMap<std::net::IpAddr, String>>,
+    /// Devices whose handed-over video (`POST /play`) has the window: their
+    /// mirror stream keeps running, without a window, until it ends.
+    pub videos: Mutex<std::collections::HashSet<std::net::IpAddr>>,
 }
 
 /// The single "stage" both receivers share (AirPlay sessions and DLNA
@@ -305,6 +311,7 @@ impl Receiver {
             pin_clients: Mutex::new(settings.pin.as_deref().map(pin_pairing::Registry::load)),
             shutdown: tokio::sync::watch::channel(false).0,
             names: Mutex::new(Default::default()),
+            videos: Mutex::new(Default::default()),
         });
 
         // Without Avahi the receiver still works for anything that knows its

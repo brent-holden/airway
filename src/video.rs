@@ -245,6 +245,7 @@ impl VideoWindow {
         title: &str,
         url: &str,
         fullscreen: bool,
+        failed: std::sync::Arc<std::sync::atomic::AtomicBool>,
         on_user_close: impl Fn() + 'static,
     ) -> Result<Self> {
         let (sink, paintable) = make_sink()?;
@@ -267,7 +268,21 @@ impl VideoWindow {
                 gst::PadProbeReturn::Ok
             });
         }
-        Self::build(app, title, fullscreen, on_user_close, pipeline, paintable, frames, None)
+        // A stream that fails before its first frame is reported through
+        // `failed`, and the AirPlay session opens it again in a new player
+        // (a failed playbin3 shows nothing when restarted): a Plex server
+        // only starts the stream when the video is handed over, and the
+        // first pieces fetched may not be video yet ("Could not determine
+        // type of stream").
+        let f = frames.clone();
+        let on_end: OnEnd = Box::new(move |err| {
+            if let Some(err) = err
+                && f.load(std::sync::atomic::Ordering::Relaxed) == 0
+                && !failed.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                log::info!("the stream failed before showing anything: {err}");
+            }
+        });
+        Self::build(app, title, fullscreen, on_user_close, pipeline, paintable, frames, Some(on_end))
     }
 
     /// Plays media a DLNA controller sent: a video in the window, a photo

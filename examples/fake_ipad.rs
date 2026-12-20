@@ -370,7 +370,40 @@ fn main() -> Result<()> {
     }
     println!("sent {frames} video frames, {apkts} audio packets; got {timing_reqs} timing requests");
     if std::env::var_os("FAKE_IPAD_VIDEO").is_some() {
-        video_handover(&host, enc)?;
+        // A real iPad keeps sending its mirrored screen while a video it
+        // handed over plays, and after. Regression: the receiver ended the
+        // mirror stream when the video's window replaced the mirror window,
+        // and the iPad then gave up on the video too.
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let (handover, mirrored) = std::thread::scope(|sc| {
+            let pump = sc.spawn(|| -> Result<u32> {
+                let mut n = 0u32;
+                let mut stopped_at: Option<Instant> = None;
+                loop {
+                    if stopped_at.is_none() && stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        stopped_at = Some(Instant::now());
+                    }
+                    // Keep mirroring 3 s past the handover's end.
+                    if stopped_at.is_some_and(|t| t.elapsed() > Duration::from_secs(3)) {
+                        return Ok(n);
+                    }
+                    if let Some(sample) = vsink.try_pull_sample(gst::ClockTime::from_mseconds(20)) {
+                        let mut data = sample.buffer().context("buf")?.map_readable()?.to_vec();
+                        vcipher.apply(&mut data);
+                        let ts = start.elapsed().as_nanos() as u64;
+                        vs.write_all(&header(0, data.len(), ts)).context("mirror stream closed by the receiver")?;
+                        vs.write_all(&data).context("mirror stream closed by the receiver")?;
+                        n += 1;
+                    }
+                }
+            });
+            let r = video_handover(&host, enc);
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            (r, pump.join().unwrap())
+        });
+        handover?;
+        let mirrored = mirrored?;
+        println!("kept mirroring through the handover ({mirrored} frames)");
         // Regression: the handover used to kick this (mirroring) session.
         let (s, _) = c.req("POST", "/feedback", None, &[])?;
         assert_eq!(s, 200, "the mirroring session survived the video handover");
@@ -387,14 +420,17 @@ fn main() -> Result<()> {
 }
 
 /// Serves `data` over HTTP (with Range requests, for seeking) on a local
-/// port; returns its URL.
-fn serve_file(data: Vec<u8>) -> Result<String> {
+/// port; returns its URL. The first `junk` requests get something that isn't
+/// video, as a Plex server answers while it's still starting the stream.
+fn serve_file(data: Vec<u8>, junk: usize) -> Result<String> {
     let l = std::net::TcpListener::bind("127.0.0.1:0")?;
     let url = format!("http://127.0.0.1:{}/video.mp4", l.local_addr()?.port());
     let data = std::sync::Arc::new(data);
+    let served = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     std::thread::spawn(move || {
         for s in l.incoming().flatten() {
             let data = data.clone();
+            let n = served.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             std::thread::spawn(move || {
                 let mut r = BufReader::new(s.try_clone().unwrap());
                 let mut w = s;
@@ -410,6 +446,13 @@ fn serve_file(data: Vec<u8>) -> Result<String> {
                     if let Some(v) = line.to_ascii_lowercase().strip_prefix("range: bytes=") {
                         start = v.split('-').next().and_then(|n| n.trim().parse().ok()).unwrap_or(0);
                     }
+                }
+                if n < junk {
+                    let body = "<html><body>starting</body></html>".repeat(100);
+                    let head = format!("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                    let _ = w.write_all(head.as_bytes());
+                    let _ = w.write_all(body.as_bytes());
+                    return;
                 }
                 let start = start.min(data.len());
                 let head = if start > 0 {
@@ -471,7 +514,10 @@ fn video_handover(host: &str, enc: &str) -> Result<()> {
         m => bail!("making the test video failed: {m:?}"),
     }
     p.set_state(gst::State::Null)?;
-    let url = serve_file(std::fs::read(&file)?)?;
+    // Regression: the first handover failed while the Plex server was
+    // starting the stream, and the window stayed black. The first request
+    // gets junk; the receiver must open the stream again by itself.
+    let url = serve_file(std::fs::read(&file)?, 1)?;
     let _ = std::fs::remove_file(&file);
 
     let open = || -> Result<Rtsp> {
@@ -506,7 +552,7 @@ fn video_handover(host: &str, enc: &str) -> Result<()> {
 
     // Ready, with the real duration (a zero duration made iOS give up), and
     // started where the phone was (Start-Position).
-    let d = wait_for(&mut v, 15, "ready with a duration", |d| {
+    let d = wait_for(&mut v, 20, "ready with a duration (after reopening the stream)", |d| {
         d.get("readyToPlay").and_then(Value::as_boolean) == Some(true) && (real(d, "duration") - 20.0).abs() < 1.0
     })?;
     println!("  playing: duration {:.1}s, position {:.1}s", real(&d, "duration"), real(&d, "position"));

@@ -33,6 +33,7 @@ apt-get install -y -qq --no-install-recommends \
     libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev dpkg-dev ca-certificates >/dev/null
 
 cp -a /src /build && cd /build
+export AIRWAY_RELEASE=1   # a release: no "-dev" in the version
 cargo build --release --locked
 cargo test --release --locked --lib
 

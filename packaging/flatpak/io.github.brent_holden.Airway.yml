@@ -39,6 +39,8 @@ modules:
       env:
         CARGO_HOME: /run/build/airway/cargo
         CARGO_NET_OFFLINE: 'true'
+        # A release: the version shown has no "-dev".
+        AIRWAY_RELEASE: '1'
     build-commands:
       - mkdir -p .cargo
       - |

@@ -95,10 +95,18 @@ async fn stream(shared: &Shared, owner: u64, aes_key: [u8; 16], scid: u64, title
     log::info!("mirror stream connected from {peer}");
 
     let mut cipher = stream_cipher(&aes_key, scid)?;
-    let appsrc = open_video(shared, owner, title).await.context("could not open video output")?;
+    let mut appsrc = Some(open_video(shared, owner, title.clone()).await.context("could not open video output")?);
+    // An app on this device (Plex) handing a video over takes the window;
+    // the device keeps mirroring meanwhile, and gives up on the video too if
+    // this stream ends. So it carries on without a window (still decrypting,
+    // to keep the cipher in step) and reopens the window after the video.
+    let device = peer.ip().to_canonical();
+    let video_has_window = || shared.videos.lock().unwrap().contains(&device);
 
     let mut header = [0u8; 128];
     let mut pending_config: Option<Vec<u8>> = None;
+    // The latest SPS/PPS, to start a reopened window with.
+    let mut last_config: Option<Vec<u8>> = None;
     let mut bad_frames = 0u32;
     let mut frames = 0u64;
     let mut warned_decoder = false;
@@ -126,7 +134,8 @@ async fn stream(shared: &Shared, owner: u64, aes_key: [u8; 16], scid: u64, title
                     }
                     continue;
                 }
-                let data = match pending_config.take() {
+                let with_config = pending_config.is_some();
+                let mut data = match pending_config.take() {
                     Some(mut cfg) => {
                         cfg.extend_from_slice(&payload);
                         cfg
@@ -137,8 +146,25 @@ async fn stream(shared: &Shared, owner: u64, aes_key: [u8; 16], scid: u64, title
                 if frames == 1 {
                     log::info!("first video frame decoded from stream");
                 }
-                if appsrc.push_buffer(gst::Buffer::from_mut_slice(data)).is_err() {
-                    bail!("video pipeline stopped");
+                if appsrc.is_none() {
+                    if video_has_window() {
+                        continue;
+                    }
+                    log::info!("the video ended; showing the mirrored screen again");
+                    appsrc = Some(open_video(shared, owner, title.clone()).await.context("could not reopen video output")?);
+                    if !with_config && let Some(cfg) = &last_config {
+                        let mut d = cfg.clone();
+                        d.extend_from_slice(&data);
+                        data = d;
+                    }
+                }
+                if let Some(src) = &appsrc
+                    && src.push_buffer(gst::Buffer::from_mut_slice(data)).is_err() {
+                    if !video_has_window() {
+                        bail!("video pipeline stopped");
+                    }
+                    log::info!("a video from this device took the window; mirroring continues without it");
+                    appsrc = None;
                 }
             }
             0x01 => {
@@ -161,7 +187,9 @@ async fn stream(shared: &Shared, owner: u64, aes_key: [u8; 16], scid: u64, title
                         ));
                     }
                 }
-                pending_config = Some(parse_avcc_config(&payload)?);
+                let cfg = parse_avcc_config(&payload)?;
+                last_config = Some(cfg.clone());
+                pending_config = Some(cfg);
             }
             // 0x02 heartbeat (old protocol), 0x05 streaming report plist.
             _ => {}
