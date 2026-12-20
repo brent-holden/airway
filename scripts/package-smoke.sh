@@ -39,6 +39,12 @@ desktop-file-validate /usr/share/applications/'"$app"'.desktop && echo "  deskto
 appstreamcli validate --no-net /usr/share/metainfo/'"$app"'.metainfo.xml >/dev/null && echo "  metainfo: valid"
 grep -q "<release version=\"'"$ver"'\"" /usr/share/metainfo/'"$app"'.metainfo.xml || { echo "FAIL: metainfo has no release '"$ver"'"; exit 1; }
 echo "  metainfo: lists '"$ver"'"
+# The GStreamer elements the windows need come with the package'"'"'s
+# dependencies (Ubuntu ships glsinkbin separately, in gstreamer1.0-gl).
+for e in gtk4paintablesink glsinkbin playbin3 h264parse hlsdemux2 appsrc videoconvert; do
+    gst-inspect-1.0 "$e" >/dev/null 2>&1 || { echo "FAIL: GStreamer element $e is missing after installing"; exit 1; }
+done
+echo "  GStreamer elements: all present"
 '
 
 rpm=$(ls "$dist"/airway-"$ver"-1.fc*.x86_64.rpm 2>/dev/null | head -1)
@@ -46,7 +52,7 @@ echo "==> RPM in Fedora $fedora: ${rpm##*/}"
 if [ -z "$rpm" ]; then
     echo "FAIL: no airway-$ver RPM in $dist"; fail=1
 elif ! podman run --rm -v "$rpm":/pkg/airway.rpm:ro,Z "registry.fedoraproject.org/fedora:$fedora" bash -c \
-    "dnf install -y -q /pkg/airway.rpm desktop-file-utils appstream >/tmp/install.log 2>&1 || { tail -20 /tmp/install.log; exit 1; }; $checks"; then
+    "dnf install -y -q /pkg/airway.rpm desktop-file-utils appstream gstreamer1 >/tmp/install.log 2>&1 || { tail -20 /tmp/install.log; exit 1; }; $checks"; then
     echo "FAIL: RPM"; fail=1
 fi
 
@@ -55,7 +61,7 @@ echo "==> .deb in Ubuntu $ubuntu: ${deb##*/}"
 if [ -z "$deb" ]; then
     echo "FAIL: no airway_$ver .deb in $dist"; fail=1
 elif ! podman run --rm -v "$deb":/pkg/airway.deb:ro,Z "docker.io/library/ubuntu:$ubuntu" bash -c \
-    "export DEBIAN_FRONTEND=noninteractive; (apt-get update -qq && apt-get install -y -qq /pkg/airway.deb desktop-file-utils appstream) >/tmp/install.log 2>&1 || { tail -20 /tmp/install.log; exit 1; }; $checks"; then
+    "export DEBIAN_FRONTEND=noninteractive; (apt-get update -qq && apt-get install -y -qq /pkg/airway.deb desktop-file-utils appstream gstreamer1.0-tools) >/tmp/install.log 2>&1 || { tail -20 /tmp/install.log; exit 1; }; $checks"; then
     echo "FAIL: .deb"; fail=1
 fi
 
