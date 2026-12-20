@@ -1,0 +1,10 @@
+[Flatpak Ref]
+Name=io.github.brent_holden.Airway
+Branch=master
+Title=Airway
+Url=https://brent-holden.github.io/airway/repo/
+SuggestRemoteName=airway
+Homepage=https://github.com/brent-holden/airway
+RuntimeRepo=https://dl.flathub.org/repo/flathub.flatpakrepo
+IsRuntime=false
+GPGKey=mDMEaxsU7BYJKwYBBAHaRw8BAQdAMLJ0RbVulig/kKMGF2qqXK/aMZABHSEAwo0nTwq0Vey0SEFpcndheSBGbGF0cGFrIHJlcG9zaXRvcnkgPDMzNDQzNiticmVudC1ob2xkZW5AdXNlcnMubm9yZXBseS5naXRodWIuY29tPoiTBBMWCgA7FiEE9vcn/Kk1U0Of6vdGY4QoXXocUG4FAmsbFOwCGwMFCwkIBwICIgIGFQoJCAsCBBYCAwECHgcCF4AACgkQY4QoXXocUG5BgwEAxaWYiDhVDERqDx0V2G5w6EvI3h8kaTiQuPYQEnpssIMBANPc+I1lIt1eQzjtkUtdzvXJ5Mw9pAXCiFcnLBpRFtIJ

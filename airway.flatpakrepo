@@ -1,0 +1,7 @@
+[Flatpak Repo]
+Title=Airway
+Url=https://brent-holden.github.io/airway/repo/
+Homepage=https://github.com/brent-holden/airway
+Comment=AirPlay, Chromecast and DLNA for your Linux desktop
+DefaultBranch=master
+GPGKey=mDMEaxsU7BYJKwYBBAHaRw8BAQdAMLJ0RbVulig/kKMGF2qqXK/aMZABHSEAwo0nTwq0Vey0SEFpcndheSBGbGF0cGFrIHJlcG9zaXRvcnkgPDMzNDQzNiticmVudC1ob2xkZW5AdXNlcnMubm9yZXBseS5naXRodWIuY29tPoiTBBMWCgA7FiEE9vcn/Kk1U0Of6vdGY4QoXXocUG4FAmsbFOwCGwMFCwkIBwICIgIGFQoJCAsCBBYCAwECHgcCF4AACgkQY4QoXXocUG5BgwEAxaWYiDhVDERqDx0V2G5w6EvI3h8kaTiQuPYQEnpssIMBANPc+I1lIt1eQzjtkUtdzvXJ5Mw9pAXCiFcnLBpRFtIJ
