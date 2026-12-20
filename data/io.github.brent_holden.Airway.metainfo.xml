@@ -37,6 +37,9 @@
   </keywords>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.20.2" date="2026-12-20">
+      <description><p>On computers without OpenGL (some virtual machines and remote sessions), Airway no longer crashes when a device starts mirroring to it. On Ubuntu, the receiver window opens even without the GStreamer OpenGL plugin.</p></description>
+    </release>
     <release version="0.20.1" date="2026-12-19">
       <description><p>Mirroring an iPad keeps working while a video it handed over plays, and comes back afterwards. A handed-over Plex video that fails to start is opened again instead of staying black. The receiver window is named after the device that's playing.</p></description>
     </release>

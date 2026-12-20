@@ -1,7 +1,7 @@
 %global app_id io.github.brent_holden.Airway
 
 Name:           airway
-Version:        0.20.1
+Version:        0.20.2
 Release:        1%{?dist}
 # GitHub releases group each major.minor: 0.7.0, 0.7.1… are all in "v0.7".
 %global minor_ver %(echo %{version} | cut -d. -f1,2)
@@ -145,6 +145,13 @@ fi
 %{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %changelog
+* Sun Dec 20 2026 Brent Holden - 0.20.2-1
+- On computers without OpenGL, Airway no longer crashes when a device
+  starts mirroring to it
+- The Ubuntu package depends on gstreamer1.0-gl; without it, the receiver
+  window draws without OpenGL instead of failing to open
+- A regression test suite (iOS scenarios, window tests, package checks)
+
 * Sat Dec 19 2026 Brent Holden - 0.20.1-1
 - Mirroring from an iPad keeps going while a video it handed over plays,
   and comes back after it (the iPad dropped the video and the mirroring)
