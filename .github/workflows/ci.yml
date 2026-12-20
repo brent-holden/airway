@@ -21,8 +21,9 @@ jobs:
             build-essential pkg-config cargo rustc libssl-dev libgtk-4-dev libadwaita-1-dev \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
-            gstreamer1.0-plugins-ugly gstreamer1.0-libav \
-            rust-clippy dbus git ca-certificates >/dev/null
+            gstreamer1.0-plugins-ugly gstreamer1.0-libav gstreamer1.0-gtk4 \
+            mutter dbus dbus-x11 fuse3 iproute2 util-linux \
+            rust-clippy git ca-certificates >/dev/null
       - uses: actions/checkout@v4
       - name: Cache cargo
         uses: actions/cache@v4
@@ -32,35 +33,8 @@ jobs:
             ~/.cargo/git
             target
           key: cargo-${{ hashFiles('Cargo.lock') }}
-      - name: Build
-        run: cargo build --locked --all-targets
-      - name: Clippy (warnings are errors)
-        run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Unit tests
-        run: cargo test --locked
-      - name: DLNA renderer end to end
-        run: cargo run --locked --example dlna_test
-      - name: Media controls (MPRIS) on a private session bus
-        run: dbus-run-session -- cargo run --locked --example mpris_test
-      - name: AirPlay receiver end to end (fake iPad with a video handover, then with a receiver PIN)
-        env:
-          AIRWAY_HARNESS_EXPECT_FRAMES: "1"
-        run: |
-          cargo build --locked --example receiver_harness --example fake_ipad
-          # EXPECT_REOPEN: the mirror window comes back after the video.
-          AIRWAY_HARNESS_EXPECT_REOPEN=1 ./target/debug/examples/receiver_harness 45 > harness.log 2>&1 & H=$!
-          sleep 4
-          # FAKE_IPAD_VIDEO: also hand a video over like the Plex app, while
-          # still mirroring (it keeps sending its screen), and drive it
-          # (position, pause, seek, stop).
-          FAKE_IPAD_VIDEO=1 ./target/debug/examples/fake_ipad 127.0.0.1 5 || { cat harness.log; exit 1; }
-          wait $H || { cat harness.log; exit 1; }
-          cat harness.log
-          # The mirror and video windows are named after the device, not
-          # the receiver or the device's address.
-          grep -q 'mirror window "Fake iPad (AirPlay)"' harness.log
-          grep -q 'in window "Fake iPad (AirPlay)"' harness.log
-          ./target/debug/examples/receiver_harness 20 4321 & H=$!
-          sleep 4
-          ./target/debug/examples/fake_ipad 127.0.0.1 5 4321
-          wait $H
+      # The same checks as before a release: build, clippy, unit tests, DLNA,
+      # MPRIS, the iOS scenario suite (with and without a receiver PIN) and
+      # the video window tests in a headless compositor.
+      - name: All checks (scripts/ci.sh)
+        run: scripts/ci.sh

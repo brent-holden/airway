@@ -40,7 +40,14 @@ fn make_sink() -> Result<(gst::Element, gdk::Paintable)> {
         .context("gtk4paintablesink missing (install gstreamer1-plugin-gtk4)")?;
     let paintable = gtksink.property::<gdk::Paintable>("paintable");
     let has_gl = paintable.property::<Option<gdk::GLContext>>("gl-context").is_some();
-    let sink = if has_gl {
+    // glsinkbin is in a separate package on some distributions (Ubuntu's
+    // gstreamer1.0-gl): without it, draw through videoconvert rather than
+    // failing to open the window.
+    let gl_sink = has_gl && gst::ElementFactory::find("glsinkbin").is_some();
+    if has_gl && !gl_sink {
+        log::warn!("glsinkbin isn't installed (gstreamer1.0-gl): video is drawn without OpenGL");
+    }
+    let sink = if gl_sink {
         gst::ElementFactory::make("glsinkbin").property("sink", &gtksink).build()?
     } else {
         let bin = gst::Bin::default();
@@ -219,7 +226,11 @@ impl VideoWindow {
         let decode = gst::ElementFactory::make(dec_name).build()?;
         let queue = gst::ElementFactory::make("queue").build()?;
         let (sink, paintable) = make_sink()?;
-        sink.set_property("sync", true);
+        // glsinkbin doesn't sync by default; without GL the sink is a bin
+        // around gtk4paintablesink, which does (and has no such property).
+        if sink.has_property("sync") {
+            sink.set_property("sync", true);
+        }
         pipeline.add_many([src.upcast_ref(), &parse, &decode, &queue, &sink])?;
         gst::Element::link_many([src.upcast_ref(), &parse, &decode, &queue, &sink])?;
         // Count decoded frames (logged on close; handy when diagnosing senders).

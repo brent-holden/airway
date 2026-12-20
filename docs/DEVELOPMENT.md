@@ -96,31 +96,62 @@ Video is rendered with `gtk4paintablesink` (GL when available) in a GTK4 window.
 
 ## Testing
 
+**Before merging or releasing, run `scripts/ci.sh`** (about two minutes). It runs everything automated, and CI runs the same script:
+
+| check | what it covers |
+|---|---|
+| build, clippy (warnings are errors), `cargo test` | compiles every target; unit tests for crypto, pairing, protocols, the receiver's screen sharing, buffering, Plex request rewriting, routing, settings, window logic, the version label |
+| `dlna_test` | the DLNA renderer end to end, as an Android app drives it |
+| `mpris_test` | the media-controls player, on a private session bus |
+| `ios_scenarios` | the AirPlay receiver driven like real iPhones and iPads (below), twice: without and with a receiver PIN |
+| `window_tests` | the real video window (`src/video.rs`) in a headless compositor (below), with and without OpenGL (`GDK_DISABLE=gl`: the other sink path, taken on machines without GL) |
+
+Receiver tests run in a private network namespace when `unshare` allows it, so they work beside a running Airway, and keep the receiver's data in a temporary directory.
+
+**`ios_scenarios`** runs the receiver in-process with a headless stand-in for its windows (`examples/common/headless_ui.rs`, decoding with the H.264 decoder the app would pick) and drives it with a fake iOS device (`examples/common/ios.rs`). Each scenario is behaviour seen on real hardware, and checks the receiver's side (windows, titles, frames decoded and their size, sessions kept or ended):
+
+| scenario | checks |
+|---|---|
+| `mirror_basic` | an iPad mirrors: a window named after it shows its screen at its size, and closes after TEARDOWN |
+| `mirror_rotation` | a new codec packet mid-stream (rotation): the picture keeps decoding at the new size |
+| `mirror_vanishes` | the device goes away without TEARDOWN: the window closes, and it can mirror again |
+| `second_device` | another device (over `::1`) mirrors: the first one's session ends |
+| `airplay_button` | Plex's AirPlay button (no mirroring): `/server-info` empty, `/reverse` 101, the video plays with its real duration from the start position, pause, seek, `playlistRemove`; the phone's session survives |
+| `handover_while_mirroring` | the same while the iPad keeps mirroring: the mirror stream survives and its window comes back (the 0.20.0 regression) |
+| `failed_start` | the first stream request gets junk (a Plex server starting up): the receiver reopens the stream |
+| `plex_hls` | a Plex-style HLS URL: the receiver asks for direct streaming (and HEVC when it can decode it), and plays it |
+| `another_airway` | another computer mirrors here, using Airway's own sender code (`UrlSession`) |
+| `pin_refused` | with a PIN, a device without it or with a wrong one can't mirror |
+
+The fake device does what iOS did where it mattered: it pair-verifies every connection, keeps mirroring during a handover, and sends SPS/PPS only in the codec packet. Its one shortcut: there's no FairPlay *sender* outside Apple devices, so it derives the expected session key with the same FairPlay code instead of producing a genuine Apple `ekey`. Every scenario was checked to fail with its bug put back; a new scenario should be too (break the code, see it fail, restore). `cargo run --example ios_scenarios -- <name>` runs the scenarios whose name contains `<name>`.
+
+**`window_tests`** (`scripts/headless-session.sh cargo run --example window_tests`; add `env GDK_DISABLE=gl` before `cargo` for the path without OpenGL) opens the real window under a headless mutter and checks what's drawn and how it plays: a rotation (the picture's size follows, not black), an HLS stream, a server slower than the video (it pauses to buffer rather than dropping frames as late), and a stream failing before its first frame (reported, for the session to reopen).
+
+**Release packages:** `scripts/package-smoke.sh dist <version>` after building them installs the RPM in a clean Fedora container and the .deb in a clean Ubuntu one, and runs the Flatpak bundle in its runtime: each must report exactly `airway <version>` (never `-dev`) and carry its desktop file, metainfo (listing the release), icons and firewall services.
+
+**Release checklist:**
+1. `scripts/ci.sh` passes.
+2. The local build (`X.Y.Z-dev`) is tested on real devices for what changed; the fakes don't know every iOS quirk, and anything new found there becomes a scenario.
+3. Build the packages (`build-rpm.sh`, `build-flatpak.sh`, `build-deb.sh`) from a clean worktree of the release tag.
+4. `scripts/package-smoke.sh dist <version>` passes, then publish (`publish-flatpak-repo.sh`, the GitHub release).
+
+Manual tools, for real devices and one-off checks:
+
 ```sh
-cargo test                                         # unit tests (crypto, pairing, protocols, routing, settings, window logic)
-cargo clippy --all-targets -- -D warnings          # lint, as CI runs it
-cargo run --example receiver_harness -- 30 &      # the receiver alone, headless (AIRWAY_HARNESS_IFACE=lo beside a running Airway)
-cargo run --example fake_ipad -- 127.0.0.1 10      # end-to-end against a running Airway (or the harness)
-cargo run --example fake_ipad -- 127.0.0.1 10 1234 # ... with a receiver PIN
-FAKE_IPAD_VIDEO=1 cargo run --example fake_ipad -- 127.0.0.1 5  # ... then hands a video over like Plex and drives it
-cargo run --example route_test -- <sinkA> <sinkB>  # audio routing using two local sinks
+cargo run --example receiver_harness -- 30 [PIN] &   # the receiver alone, headless (AIRWAY_HARNESS_IFACE=lo beside a running Airway)
+cargo run --example fake_ipad -- 127.0.0.1 10 [PIN]  # mirror to a running Airway (or the harness); FAKE_IPAD_VIDEO=1 also hands a video over
+cargo run --example route_test -- <sinkA> <sinkB>    # audio routing using two local sinks
 cargo run --example cast_test -- "Living Room speaker" 15  # live Cast session to a named device
-cargo run --example multizone -- "Group name"      # members of a Cast speaker group
-cargo run --example cast_tls_probe -- <ip>         # just the Cast TLS handshake with a device
-cargo run --example airplay_probe                  # which AirPlay speakers accept this computer
-cargo run --example airplay_password_test          # password-protected AirPlay against a stand-in receiver
-cargo run --example password_flag_probe            # which AirPlay devices have "Require Password" on
-cargo run --example mirror_hls_test                # the screen-mirroring stream (test pattern) decodes over HTTP
-cargo run --example mirror_keepalive_test          # a kept-alive connection can't outlive a mirroring session
-cargo run --example url_mirror_test -- 127.0.0.1:7000 10 [PIN]  # mirroring to an Airway receiver, end to end
-cargo run --example window_capture_test            # frames GNOME delivers for a picked screen or window
-cargo run --example window_mirror_test             # the real mirroring pipeline on a picked window, no TV
-cargo run --example dlna_test                      # the DLNA renderer end to end, as an Android app would drive it (no window)
-cargo run --example app_window_shot -- out.png      # renders the Airway window with sample devices (mutter --headless keeps it off screen)
-scripts/readme-screenshot.sh                       # remakes docs/screenshot.png, the README picture, from the same made-up devices
-cargo run --example mpris_test                     # the media-controls player (use dbus-run-session -- … for a private bus)
+cargo run --example multizone -- "Group name"        # members of a Cast speaker group
+cargo run --example cast_tls_probe -- <ip>           # just the Cast TLS handshake with a device
+cargo run --example airplay_probe                    # which AirPlay speakers accept this computer
+cargo run --example airplay_password_test            # password-protected AirPlay against a stand-in receiver
+cargo run --example password_flag_probe              # which AirPlay devices have "Require Password" on
+cargo run --example mirror_hls_test                  # the screen-mirroring stream (test pattern) decodes over HTTP
+cargo run --example mirror_keepalive_test            # a kept-alive connection can't outlive a mirroring session
+cargo run --example url_mirror_test -- 127.0.0.1:7000 10 [PIN]  # mirroring to an Airway receiver with real screen capture
+cargo run --example window_capture_test              # frames GNOME delivers for a picked screen or window
+cargo run --example window_mirror_test               # the real mirroring pipeline on a picked window, no TV
+cargo run --example app_window_shot -- out.png        # renders the Airway window with sample devices (in scripts/headless-session.sh)
+scripts/readme-screenshot.sh                         # remakes docs/screenshot.png, the README picture, from the same made-up devices
 ```
-
-**CI** (`.github/workflows/ci.yml`, Ubuntu 26.04 with its Rust 1.93) runs on every push: build, clippy with warnings as errors, the unit tests, `dlna_test`, `mpris_test` on a private session bus, and `fake_ipad` against `receiver_harness` with and without a receiver PIN (the first run also hands a video over and checks the window is named after the device). Releases are only built from commits CI passed.
-
-`fake_ipad` acts like an iPad: it runs the RTSP, pairing and FairPlay handshake, does SETUP, streams encrypted H.264 test video and AAC audio, and answers timing requests. With `FAKE_IPAD_VIDEO=1` it then, while still mirroring (it keeps sending its screen throughout), serves a test MP4 and hands it over like the Plex app: `/server-info`, `/reverse`, `/play` with a start position, `setProperty`/`getProperty`, with the first request answered with junk (the receiver must reopen the stream), then checks duration, position, pause, seek and `playlistRemove` through `/playback-info`, and that its mirroring session survived; `AIRWAY_HARNESS_EXPECT_REOPEN=1` makes the harness check the mirror window came back with frames after the video. Its one shortcut: there's no FairPlay *sender* outside Apple devices, so it derives the expected session key with the same FairPlay code instead of producing a genuine Apple `ekey`.
