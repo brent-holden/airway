@@ -37,6 +37,9 @@
   </keywords>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.20.1" date="2026-12-19">
+      <description><p>Mirroring an iPad keeps working while a video it handed over plays, and comes back afterwards. A handed-over Plex video that fails to start is opened again instead of staying black. The receiver window is named after the device that's playing.</p></description>
+    </release>
     <release version="0.20.0" date="2026-12-19">
       <description><p>Videos from iPhone and iPad apps such as Plex play on your computer: pick Airway with the AirPlay button in the app, and the phone becomes the remote. Mirroring the screen showed them black. Plex sends the original video instead of converting it, so 4K HDR films play smoothly, and the window is named after your device.</p></description>
     </release>

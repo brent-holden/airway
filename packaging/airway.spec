@@ -1,7 +1,7 @@
 %global app_id io.github.brent_holden.Airway
 
 Name:           airway
-Version:        0.20.0
+Version:        0.20.1
 Release:        1%{?dist}
 # GitHub releases group each major.minor: 0.7.0, 0.7.1… are all in "v0.7".
 %global minor_ver %(echo %{version} | cut -d. -f1,2)
@@ -145,6 +145,14 @@ fi
 %{_prefix}/lib/firewalld/services/airway-speakers.xml
 
 %changelog
+* Sat Dec 19 2026 Brent Holden - 0.20.1-1
+- Mirroring from an iPad keeps going while a video it handed over plays,
+  and comes back after it (the iPad dropped the video and the mirroring)
+- A handed-over video that fails to start (a Plex server still starting
+  the stream) is opened again instead of staying black
+- The receiver window is named after the device, for mirroring too
+- Local builds show "-dev" in their version
+
 * Sat Dec 19 2026 Brent Holden - 0.20.0-1
 - Videos that iPhone and iPad apps hand over with AirPlay (such as Plex)
   play in the receiver window, controlled from the phone; mirroring showed
